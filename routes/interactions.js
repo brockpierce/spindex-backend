@@ -1,6 +1,7 @@
 const express = require("express");
 const prisma = require("../lib/prisma");
 const { notifyMentions } = require("../lib/notifyMentions");
+const { pushForNotification } = require("../lib/push");
 const { requireAuth, optionalAuth } = require("../middleware/auth");
 const { perUserLimiter } = require("../lib/rateLimit");
 const { getBlockedIds, isBlockedBetween } = require("../lib/blocks");
@@ -215,6 +216,7 @@ router.post("/comments/:reviewId", requireAuth, commentLimiter, async (req, res,
             referenceId: reviewId,
           },
         });
+        pushForNotification({ recipientId: ownerId, actorId: req.userId, type: parentId ? "reply" : "comment", referenceId: reviewId, text: comment.text });
       }
       if (parentId) {
         const parentComment = await prisma.reviewComment.findUnique({ where: { id: parentId } });
@@ -228,6 +230,7 @@ router.post("/comments/:reviewId", requireAuth, commentLimiter, async (req, res,
               referenceId: reviewId,
             },
           });
+          pushForNotification({ recipientId: parentComment.userId, actorId: req.userId, type: "reply", referenceId: reviewId, text: comment.text });
         }
       }
     } catch (notifErr) {

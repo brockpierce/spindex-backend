@@ -3,6 +3,7 @@ const prisma = require("../lib/prisma");
 const { requireAuth } = require("../middleware/auth");
 const { perUserLimiter } = require("../lib/rateLimit");
 const { getBlockedIds, isBlockedBetween } = require("../lib/blocks");
+const { pushForMessage } = require("../lib/push");
 const router = express.Router();
 
 const sendLimiter = perUserLimiter({ windowMs: 60 * 1000, max: 30, message: "You're sending messages too fast." });
@@ -150,6 +151,9 @@ router.post("/conversations/:id", requireAuth, sendLimiter, async (req, res, nex
 
     // Update conversation updatedAt
     await prisma.conversation.update({ where: { id: req.params.id }, data: { updatedAt: new Date() } });
+
+    // Push to the other participant(s); fire-and-forget, never blocks the send.
+    for (const o of others) pushForMessage({ recipientId: o.userId, senderId: req.userId, conversationId: req.params.id, text: message.text });
 
     res.status(201).json({ message: { id: message.id, text: message.text, senderUsername: message.sender.username, createdAt: message.createdAt, isOwn: true } });
   } catch (e) { next(e); }

@@ -5,6 +5,7 @@ const { perUserLimiter } = require("../lib/rateLimit");
 const { isBlockedBetween } = require("../lib/blocks");
 
 const followLimiter = perUserLimiter({ windowMs: 60 * 1000, max: 60, message: "You're following/unfollowing too fast." });
+const { pushForNotification } = require("../lib/push");
 const router = express.Router();
 
 function publicUser(user) {
@@ -49,13 +50,16 @@ router.post("/:userId", requireAuth, followLimiter, async (req, res, next) => {
         where: { recipientId: userId, actorId: req.userId, type: "follow" },
         select: { id: true },
       });
-      if (!notified) await prisma.notification.create({
-        data: {
-          recipientId: userId,
-          actorId: req.userId,
-          type: "follow",
-        },
-      });
+      if (!notified) {
+        await prisma.notification.create({
+          data: {
+            recipientId: userId,
+            actorId: req.userId,
+            type: "follow",
+          },
+        });
+        pushForNotification({ recipientId: userId, actorId: req.userId, type: "follow" });
+      }
     } catch (notifErr) {
       // Swallow — notification failure shouldn't block the follow
       console.error("follow notification error:", notifErr.message);
