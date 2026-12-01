@@ -2,12 +2,15 @@ const express = require("express");
 const prisma = require("../lib/prisma");
 const { requireAuth } = require("../middleware/auth");
 const { itemTraceDeletes } = require("../lib/itemCleanup");
+const { notifyMentions } = require("../lib/notifyMentions");
 const router = express.Router();
 
 // POST /api/mix-shares — share a mix to the feed
 router.post("/", requireAuth, async (req, res, next) => {
   try {
     const { mixId, mixType } = req.body;
+    // Captions were sent by the app but never stored (no column) until now.
+    const caption = typeof req.body.caption === "string" ? req.body.caption.trim().slice(0, 500) : "";
     if (typeof mixId !== "string" || !mixId || !["album", "song"].includes(mixType)) {
       return res.status(400).json({ error: "mixId and mixType required." });
     }
@@ -19,10 +22,11 @@ router.post("/", requireAuth, async (req, res, next) => {
       if (mix.isPublic === false) return res.status(400).json({ error: "Make this mix public to share it." });
     }
     const share = await prisma.mixShare.create({
-      data: { userId: req.userId, mixId, mixType },
+      data: { userId: req.userId, mixId, mixType, caption: caption || null },
       include: { user: { select: { username: true } } },
     });
-    res.status(201).json({ share: { id: share.id, username: share.user.username, mixId: share.mixId, mixType: share.mixType, date: share.createdAt } });
+    if (caption) await notifyMentions(caption, req.userId, share.id);
+    res.status(201).json({ share: { id: share.id, username: share.user.username, mixId: share.mixId, mixType: share.mixType, caption: share.caption || "", date: share.createdAt } });
   } catch (e) { next(e); }
 });
 

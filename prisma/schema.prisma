@@ -264,6 +264,7 @@ model MixShare {
   userId    String
   mixId     String
   mixType   String   // "album" | "song"
+  caption   String?
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id])
