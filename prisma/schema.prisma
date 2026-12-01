@@ -559,3 +559,16 @@ model Relisten {
   @@unique([userId, albumId, number])
   @@index([userId, albumId])
 }
+
+// A user's request to add an album the catalog is missing. The admin reviews
+// it (can fix the title/artist), and approving creates the Album. The table is
+// created on boot by ensureColumns() in server.js.
+model AlbumRequest {
+  id         String   @id @default(cuid())
+  userId     String
+  title      String
+  artistName String
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}

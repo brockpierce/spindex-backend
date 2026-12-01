@@ -12,38 +12,8 @@ const { maybeFetch } = require("../lib/mbsearch");
 // never breaks rendering -- uncached covers still load, just via a redirect.
 const router = express.Router();
 
-// Same admin check as tags.js — kept inline here so this file has no
-// new dependencies. If you promote another user to admin later, edit
-// both files or move this to a shared middleware.
-const ADMIN_USERNAME = "brock";
-const ADMIN_USER_ID = process.env.ADMIN_USER_ID || null;
-async function requireAdmin(req, res, next) {
-  try {
-    // Prefer an immutable user id. Usernames can be changed, so gating admin on
-    // a username string is fragile. Falls back to the username check only while
-    // ADMIN_USER_ID is unset (set it in Render's Environment tab).
-    if (ADMIN_USER_ID) {
-      if (req.userId !== ADMIN_USER_ID) {
-        return res.status(403).json({ error: "Admin only." });
-      }
-      return next();
-    }
-    // No ADMIN_USER_ID configured. Refuse in production rather than fall back to
-    // a mutable username — otherwise a cleared env var would hand admin to whoever
-    // holds the username "brock" (and usernames can be changed). The fallback is
-    // only for local/dev where ADMIN_USER_ID is typically unset.
-    if (process.env.NODE_ENV === "production") {
-      return res.status(403).json({ error: "Admin not configured." });
-    }
-    const user = await prisma.user.findUnique({ where: { id: req.userId }, select: { username: true } });
-    if (!user || user.username !== ADMIN_USERNAME) {
-      return res.status(403).json({ error: "Admin only." });
-    }
-    next();
-  } catch (e) {
-    return res.status(500).json({ error: "Auth check failed." });
-  }
-}
+// Admin check, shared with album requests.
+const { requireAdmin } = require("../lib/requireAdmin");
 
 // Words/patterns in titles that indicate a release we want to exclude
 // entirely from search results -- bootlegs, live recordings, unofficial
@@ -511,8 +481,9 @@ router.post("/admin-add", requireAuth, requireAdmin, async (req, res, next) => {
 });
 
 // POST /api/albums
-// Manual album creation for anything MusicBrainz doesn't have.
-router.post("/", requireAuth, async (req, res, next) => {
+// Manual album creation for anything MusicBrainz doesn't have. Admin only:
+// users ask for missing albums through /api/album-requests instead.
+router.post("/", requireAuth, requireAdmin, async (req, res, next) => {
   try {
     const { title, artistName, releaseYear, releaseType } = req.body;
     if (!title || !artistName) {
