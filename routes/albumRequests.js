@@ -3,6 +3,7 @@ const prisma = require("../lib/prisma");
 const { requireAuth } = require("../middleware/auth");
 const { requireAdmin } = require("../lib/requireAdmin");
 const { perUserLimiter } = require("../lib/rateLimit");
+const { indexNewAlbum } = require("../lib/ftsIndex");
 const router = express.Router();
 
 // Missing-album requests: a user submits artist + title, the admin reviews it
@@ -34,17 +35,6 @@ async function findExistingAlbum(title, artistName) {
   }
 }
 
-async function indexForSearch(album) {
-  try {
-    await prisma.$executeRawUnsafe(`DELETE FROM album_fts WHERE id = ?`, album.id);
-    await prisma.$executeRawUnsafe(
-      `INSERT INTO album_fts(id, title, artistName, aliases) VALUES (?, ?, ?, '')`,
-      album.id, album.title, album.artistName
-    );
-  } catch (e) {
-    console.error("FTS insert failed for requested album:", e.message);
-  }
-}
 
 // POST /api/album-requests { title, artistName } — any signed-in user.
 router.post("/", requireAuth, requestLimiter, async (req, res, next) => {
@@ -105,7 +95,7 @@ router.post("/:id/approve", requireAuth, requireAdmin, async (req, res, next) =>
     const album = await prisma.album.create({
       data: { title, artistName, releaseType: "Album", createdByUserId: request.userId },
     });
-    await indexForSearch(album);
+    await indexNewAlbum(album);
     await clearDupes();
     res.status(201).json({ album });
   } catch (e) { next(e); }

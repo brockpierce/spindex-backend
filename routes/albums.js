@@ -14,6 +14,7 @@ const router = express.Router();
 
 // Admin check, shared with album requests.
 const { requireAdmin } = require("../lib/requireAdmin");
+const { indexNewAlbum } = require("../lib/ftsIndex");
 
 // Words/patterns in titles that indicate a release we want to exclude
 // entirely from search results -- bootlegs, live recordings, unofficial
@@ -476,15 +477,7 @@ router.post("/admin-add", requireAuth, requireAdmin, async (req, res, next) => {
         createdByUserId: req.userId,
       },
     });
-    try {
-      await prisma.$executeRawUnsafe(`DELETE FROM album_fts WHERE id = ?`, album.id);
-      await prisma.$executeRawUnsafe(
-        `INSERT INTO album_fts(id, title, artistName, aliases) VALUES (?, ?, ?, '')`,
-        album.id, album.title, album.artistName
-      );
-    } catch (ftsErr) {
-      console.error("FTS insert failed:", ftsErr.message);
-    }
+    await indexNewAlbum(album);
     res.json({ album });
   } catch (e) { next(e); }
 });
@@ -512,15 +505,7 @@ router.post("/", requireAuth, requireAdmin, async (req, res, next) => {
     // Insert into FTS index so the album is immediately searchable.
     // Aliases are empty for manually added albums; they can be added later
     // if the artist alias import runs and finds a match.
-    try {
-      await prisma.$executeRawUnsafe(`DELETE FROM album_fts WHERE id = ?`, album.id);
-      await prisma.$executeRawUnsafe(
-        `INSERT INTO album_fts(id, title, artistName, aliases) VALUES (?, ?, ?, '')`,
-        album.id, album.title, album.artistName
-      );
-    } catch (ftsErr) {
-      console.error("FTS insert failed for new album:", ftsErr.message);
-    }
+    await indexNewAlbum(album);
 
     res.status(201).json({ album });
   } catch (e) { next(e); }
