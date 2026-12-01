@@ -103,6 +103,10 @@ router.put("/reactions/:reviewId", requireAuth, reactLimiter, async (req, res, n
               referenceId: refId,
             },
           });
+          // Push only for a heart on a post — not on a comment, not a frown.
+          if (!comment && kind === "heart") {
+            pushForNotification({ recipientId: ownerId, actorId: req.userId, type: "like", referenceId: refId });
+          }
         }
       } catch (notifErr) {
         console.error("reaction notification error:", notifErr.message);
