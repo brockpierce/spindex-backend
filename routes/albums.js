@@ -157,8 +157,11 @@ router.get("/", async (req, res) => {
       // matched literally and never read as AND/OR/NOT/NEAR operators. Only
       // the last token gets a prefix * so partial typing still matches.
       const ftsTokens = search.replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean);
+      // A one-letter prefix after other words ("kid a"*) gathers every word
+      // starting with that letter and took seconds; matched exactly it's
+      // instant and still finds Kid A. A lone letter keeps its prefix.
       const ftsQuery = ftsTokens
-        .map((t, i) => (i === ftsTokens.length - 1 ? `"${t}"*` : `"${t}"`))
+        .map((t, i) => (i === ftsTokens.length - 1 && !(ftsTokens.length > 1 && t.length === 1) ? `"${t}"*` : `"${t}"`))
         .join(" ");
       const ftsResults = ftsTokens.length ? await prisma.$queryRawUnsafe(`
         SELECT a.id, a.title, a.artistName, a.releaseYear, a.releaseType,
