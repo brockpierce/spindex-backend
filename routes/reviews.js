@@ -142,4 +142,18 @@ router.get("/user/:userId", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// GET /api/reviews/:id — one review. Opening a post from a push notification
+// lands here: the app has just launched, so the post isn't in a loaded feed.
+// Registered last so the named routes above match first.
+router.get("/:id", async (req, res, next) => {
+  try {
+    const review = await prisma.review.findUnique({
+      where: { id: req.params.id },
+      include: { user: { select: { id: true, username: true, displayName: true } } },
+    });
+    if (!review) return res.status(404).json({ error: "Review not found." });
+    res.json({ review: publicReview(review) });
+  } catch (e) { next(e); }
+});
+
 module.exports = router;
