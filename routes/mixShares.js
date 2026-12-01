@@ -26,6 +26,19 @@ router.post("/", requireAuth, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// GET /api/mix-shares/:id — one shared-mix post, for opening it from a push
+// notification (the app has just launched, so it isn't in a loaded feed).
+router.get("/:id", async (req, res, next) => {
+  try {
+    const share = await prisma.mixShare.findUnique({
+      where: { id: req.params.id },
+      include: { user: { select: { username: true } } },
+    });
+    if (!share) return res.status(404).json({ error: "Not found." });
+    res.json({ share: { id: share.id, username: share.user.username, mixId: share.mixId, mixType: share.mixType, caption: share.caption || "", date: share.createdAt } });
+  } catch (e) { next(e); }
+});
+
 // DELETE /api/mix-shares/:id — remove a shared mix post
 router.delete("/:id", requireAuth, async (req, res, next) => {
   try {

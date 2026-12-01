@@ -31,6 +31,18 @@ router.get("/", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// GET /api/qotd/item/:id — one answer, for opening it from a push notification.
+router.get("/item/:id", async (req, res, next) => {
+  try {
+    const row = await prisma.qotdResponse.findUnique({
+      where: { id: req.params.id },
+      include: { user: { select: { username: true } }, album: true },
+    });
+    if (!row) return res.status(404).json({ error: "Not found." });
+    res.json({ item: shape(row) });
+  } catch (e) { next(e); }
+});
+
 // POST /api/qotd  { albumId, questionText }
 // One answer per user per question: answering again replaces the album
 // rather than stacking duplicates, matching the unique index.
