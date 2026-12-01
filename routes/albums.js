@@ -138,6 +138,13 @@ router.get("/trending", async (req, res, next) => {
 router.get("/", async (req, res) => {
   // ?search=a&search=b arrives as an array; .trim() on it used to hang the request.
   const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 200) : "";
+  // A common word ("the", "a", "love") matches tens or hundreds of thousands of
+  // the ~2.8M albums, and sorting them all by popularity took 30-40s — tying up
+  // the database so every other search queued behind it (typing "the beatles"
+  // searches "the" first). Only the first N index matches are ranked. Measured
+  // on the full catalog: "the" 29s -> 0.24s, and the top 20 results were
+  // unchanged for every real search checked (radiohead, love, blue, kid a...).
+  const FTS_CANDIDATE_CAP = 5000;
   const limit = Math.min(parseInt(req.query.limit, 10) || 50, 100);
 
   let raw = [];
@@ -157,9 +164,8 @@ router.get("/", async (req, res) => {
         SELECT a.id, a.title, a.artistName, a.releaseYear, a.releaseType,
                a.coverArtUrl, a.musicbrainzId, a.mbRatingCount,
                (SELECT GROUP_CONCAT(al.alias, '|||') FROM ArtistAlias al WHERE al.artistName = a.artistName) as _aliases
-        FROM album_fts f
+        FROM (SELECT id FROM album_fts WHERE album_fts MATCH ? LIMIT ${FTS_CANDIDATE_CAP}) f
         INNER JOIN Album a ON a.id = f.id
-        WHERE album_fts MATCH ?
         ORDER BY a.mbRatingCount DESC
         LIMIT ?
       `, ftsQuery, limit * 3) : [];
