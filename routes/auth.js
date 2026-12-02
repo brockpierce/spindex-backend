@@ -175,7 +175,7 @@ router.post("/signup", async (req, res) => {
   if (!/^[a-z0-9_]{2,20}$/.test(normalizedUsername)) {
     return res.status(400).json({ error: "Usernames can only use letters, numbers and underscores, and must be 2-20 characters." });
   }
-  const signupNameCheck = checkUsername(normalizedUsername);
+  const signupNameCheck = checkUsername(normalizedUsername, { email: normalizeEmail(email) });
   if (!signupNameCheck.ok) return res.status(409).json({ error: signupNameCheck.reason });
   const existingUsername = await prisma.user.findUnique({ where: { username: normalizedUsername } });
   if (existingUsername) return res.status(409).json({ error: "That username is already taken." });
@@ -425,7 +425,7 @@ router.put("/profile", requireAuth, async (req, res) => {
   // reserved (e.g. the admin's "brock") from saving anything.
   if (username !== undefined) {
     const normalized = username.toLowerCase().trim();
-    const me = await prisma.user.findUnique({ where: { id: req.userId }, select: { username: true } });
+    const me = await prisma.user.findUnique({ where: { id: req.userId }, select: { username: true, email: true } });
     if (me && normalized !== me.username) {
       // Same rule as signup: letters/numbers/underscore, 2-20 chars. The change
       // route previously allowed arbitrary characters up to 30, which let a user
@@ -435,7 +435,7 @@ router.put("/profile", requireAuth, async (req, res) => {
         return res.status(400).json({ error: "Usernames can only use letters, numbers and underscores, and must be 2-20 characters." });
       }
       // Reserved and offensive names can't be claimed via a rename either.
-      const renameNameCheck = checkUsername(normalized);
+      const renameNameCheck = checkUsername(normalized, { email: me && me.email });
       if (!renameNameCheck.ok) {
         return res.status(409).json({ error: renameNameCheck.reason });
       }
