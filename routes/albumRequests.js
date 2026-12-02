@@ -12,6 +12,15 @@ const router = express.Router();
 
 const requestLimiter = perUserLimiter({ windowMs: 60 * 60 * 1000, max: 15, message: "That's a lot of requests — try again in a bit." });
 const MAX_PENDING_PER_USER = 25;
+// Comparison key: ignores case, curly vs straight quotes/apostrophes and all
+// punctuation, so "Let's Start Here." matches "Let’s Start Here" (a duplicate
+// slipped through on exactly that).
+const sameKey = (v) => String(v || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+// A plausible release year, or null.
+function cleanYear(v) {
+  const n = parseInt(v, 10);
+  return Number.isFinite(n) && n >= 1900 && n <= new Date().getFullYear() + 1 ? n : null;
+}
 const clean = (v) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 200) : "");
 
 // Case-insensitive exact match on title + artist. Album has ~2.8M rows and
@@ -27,8 +36,8 @@ async function findExistingAlbum(title, artistName) {
       `SELECT a.id, a.title, a."artistName" FROM album_fts f INNER JOIN "Album" a ON a.id = f.id WHERE album_fts MATCH ? LIMIT 500`,
       ftsQuery
     );
-    const t = title.toLowerCase(), ar = artistName.toLowerCase();
-    const hit = rows.find((r) => r.title.toLowerCase() === t && r.artistName.toLowerCase() === ar);
+    const t = sameKey(title), ar = sameKey(artistName);
+    const hit = rows.find((r) => sameKey(r.title) === t && sameKey(r.artistName) === ar);
     return hit ? hit.id : null;
   } catch (e) {
     console.error("album request existence check failed:", e.message);
@@ -92,6 +101,7 @@ router.post("/:id/approve", requireAuth, requireAdmin, async (req, res, next) =>
     if (!request) return res.status(404).json({ error: "Request not found." });
     const title = clean(req.body.title) || request.title;
     const artistName = clean(req.body.artistName) || request.artistName;
+    const releaseYear = cleanYear(req.body.releaseYear);
 
     // This request plus any duplicates of it — matched on the corrected title
     // and on the original wording (duplicates were merged under that).
@@ -116,13 +126,15 @@ router.post("/:id/approve", requireAuth, requireAdmin, async (req, res, next) =>
 
     const existingId = await findExistingAlbum(title, artistName);
     if (existingId) {
-      const album = await prisma.album.findUnique({ where: { id: existingId } });
+      let album = await prisma.album.findUnique({ where: { id: existingId } });
+      // Fill in a missing year, never overwrite one.
+      if (releaseYear && album && !album.releaseYear) album = await prisma.album.update({ where: { id: existingId }, data: { releaseYear } });
       await finish(album);
       return res.json({ album, existed: true });
     }
 
     const album = await prisma.album.create({
-      data: { title, artistName, releaseType: "Album", createdByUserId: request.userId },
+      data: { title, artistName, releaseYear, releaseType: "Album", createdByUserId: request.userId },
     });
     await indexNewAlbum(album);
     await finish(album);
