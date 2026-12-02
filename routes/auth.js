@@ -53,6 +53,9 @@ const RESET_FROM = process.env.RESET_FROM || "noteblock <onboarding@resend.dev>"
 const router = express.Router();
 const BCRYPT_ROUNDS = 12;
 const FOUNDER_USERNAME = "brock";
+// Every new account follows these, locked (can't be unfollowed): the founder
+// and the official @noteblock account.
+const AUTO_FOLLOW_USERNAMES = [FOUNDER_USERNAME, "noteblock"];
 
 function publicUser(user) {
   return {
@@ -200,17 +203,19 @@ router.post("/signup", async (req, res) => {
     return res.status(500).json({ error: "Could not create the account. Please try again." });
   }
 
-  try {
-    const founder = await prisma.user.findUnique({ where: { username: FOUNDER_USERNAME } });
-    if (founder && founder.id !== user.id) {
-      await prisma.follow.upsert({
-        where: { followerId_followedId: { followerId: user.id, followedId: founder.id } },
-        update: {},
-        create: { followerId: user.id, followedId: founder.id, locked: true },
-      });
+  for (const handle of AUTO_FOLLOW_USERNAMES) {
+    try {
+      const target = await prisma.user.findUnique({ where: { username: handle } });
+      if (target && target.id !== user.id) {
+        await prisma.follow.upsert({
+          where: { followerId_followedId: { followerId: user.id, followedId: target.id } },
+          update: { locked: true },
+          create: { followerId: user.id, followedId: target.id, locked: true },
+        });
+      }
+    } catch (err) {
+      console.error(`Auto-follow @${handle} failed:`, err.message);
     }
-  } catch (err) {
-    console.error("Auto-follow founder failed:", err.message);
   }
 
   try { await sendVerificationCode(user); } catch (e) { console.error("send verify on signup failed:", e.message); }
