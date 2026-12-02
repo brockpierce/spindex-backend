@@ -1,4 +1,4 @@
-const { effectiveTheme, effectiveAccent, hasActivePro, isBeta, canUseTheme, canUseAccent } = require("../lib/entitlements");
+const { effectiveTheme, effectiveAccent, hasActivePro, isBeta, canUseTheme, canUseAccent, CUSTOM_MOOD_MAX, INFO_SKINS, canUseInfoSkin, canUseMood, effectiveInfoSkin, effectiveMood } = require("../lib/entitlements");
 const express = require("express");
 const prisma = require("../lib/prisma");
 const jwt = require("jsonwebtoken");
@@ -54,7 +54,8 @@ function publicUser(user, followedIds = new Set(), opts = {}) {
     age: user.age || null,
     town: user.town || null,
     country: user.country || null,
-    mood: user.mood || null,
+    mood: effectiveMood(user),
+    infoSkin: effectiveInfoSkin(user),
     interests: user.interests || null,
     isFollowing: followedIds.has(user.id),
     followerCount: user._count?.followers || 0,
@@ -89,16 +90,22 @@ router.get("/", async (req, res, next) => {
 // PUT /api/users/profile — update the logged-in user's profile + theme + info fields
 router.put("/profile", requireAuth, async (req, res, next) => {
   try {
-    const { profileTheme, accentColor, pageBackground, profileDrawing, age, town, country, mood, interests, bio, displayName } = req.body;
+    const { profileTheme, accentColor, pageBackground, profileDrawing, age, town, country, mood, interests, bio, displayName, infoSkin } = req.body;
     const data = {};
     // Pro gating is enforced here, not just in the app's UI.
-    if (profileTheme !== undefined || accentColor !== undefined) {
+    if (profileTheme !== undefined || accentColor !== undefined || infoSkin !== undefined || mood !== undefined) {
       const me = await prisma.user.findUnique({ where: { id: req.userId }, select: { id: true, createdAt: true, proExpiresAt: true } });
       if (profileTheme !== undefined && !canUseTheme(me, profileTheme || "")) {
         return res.status(403).json({ error: "That theme is part of noteblock Pro.", code: "pro_required" });
       }
       if (accentColor !== undefined && !canUseAccent(me, accentColor)) {
         return res.status(403).json({ error: "Custom colours are part of noteblock Pro.", code: "pro_required" });
+      }
+      if (infoSkin !== undefined && !canUseInfoSkin(me, infoSkin)) {
+        return res.status(403).json({ error: "Info box skins are part of noteblock Pro.", code: "pro_required" });
+      }
+      if (mood !== undefined && !canUseMood(me, mood)) {
+        return res.status(403).json({ error: "That mood is part of noteblock Pro.", code: "pro_required" });
       }
     }
     if (profileTheme !== undefined) data.profileTheme = cap(profileTheme, 40);
@@ -126,10 +133,14 @@ router.put("/profile", requireAuth, async (req, res, next) => {
       }
       data.profileDrawing = profileDrawing || null;
     }
+    if (infoSkin !== undefined) {
+      if (!INFO_SKINS.has(infoSkin || "")) return res.status(400).json({ error: "Unknown info box skin." });
+      data.infoSkin = infoSkin && infoSkin !== "default" ? infoSkin : null;
+    }
     if (age !== undefined) data.age = cap(age, 20);
     if (town !== undefined) data.town = cap(town, 100);
     if (country !== undefined) data.country = cap(country, 100);
-    if (mood !== undefined) data.mood = cap(mood, 100);
+    if (mood !== undefined) data.mood = cap(typeof mood === "string" ? mood.replace(/\s+/g, " ").trim() : mood, CUSTOM_MOOD_MAX);
     if (interests !== undefined) data.interests = cap(interests, 500);
     if (bio !== undefined) data.bio = cap(bio, 500);
     if (displayName !== undefined && displayName.trim()) data.displayName = displayName.trim().slice(0, 60);

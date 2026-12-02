@@ -165,6 +165,7 @@ async function ensureColumns() {
     'ALTER TABLE "User" ADD COLUMN "tokenVersion" INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE "MixShare" ADD COLUMN "caption" TEXT',
     'ALTER TABLE "User" ADD COLUMN "proExpiresAt" DATETIME',
+    'ALTER TABLE "User" ADD COLUMN "infoSkin" TEXT',
     // New tables are safe here too: IF NOT EXISTS makes them no-ops after the first boot.
     'CREATE TABLE IF NOT EXISTS "AlbumRequest" ("id" TEXT NOT NULL PRIMARY KEY, "userId" TEXT NOT NULL, "title" TEXT NOT NULL, "artistName" TEXT NOT NULL, "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)',
     'CREATE INDEX IF NOT EXISTS "AlbumRequest_createdAt_idx" ON "AlbumRequest"("createdAt")',

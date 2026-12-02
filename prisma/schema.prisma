@@ -33,6 +33,7 @@ model User {
   town         String?
   country      String?
   mood         String?
+  infoSkin     String?
   interests    String?
   createdAt    DateTime @default(now())
 
