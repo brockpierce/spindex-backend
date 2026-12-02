@@ -1,3 +1,4 @@
+const { effectiveTheme, effectiveAccent, hasActivePro, isBeta, canUseTheme, canUseAccent } = require("../lib/entitlements");
 const express = require("express");
 const prisma = require("../lib/prisma");
 const jwt = require("jsonwebtoken");
@@ -43,8 +44,11 @@ function publicUser(user, followedIds = new Set(), opts = {}) {
     displayName: user.displayName,
     bio: user.bio,
     avatarUrl: user.avatarUrl,
-    profileTheme: user.profileTheme || null,
-    accentColor: user.accentColor || null,
+    // Effective values: a lapsed Pro theme/colour falls back to default here.
+    profileTheme: effectiveTheme(user),
+    accentColor: effectiveAccent(user),
+    isPro: hasActivePro(user),
+    isBeta: isBeta(user),
     pageBackground: light ? null : (user.pageBackground || null),
     profileDrawing: light ? null : (user.profileDrawing || null),
     age: user.age || null,
@@ -87,6 +91,16 @@ router.put("/profile", requireAuth, async (req, res, next) => {
   try {
     const { profileTheme, accentColor, pageBackground, profileDrawing, age, town, country, mood, interests, bio, displayName } = req.body;
     const data = {};
+    // Pro gating is enforced here, not just in the app's UI.
+    if (profileTheme !== undefined || accentColor !== undefined) {
+      const me = await prisma.user.findUnique({ where: { id: req.userId }, select: { id: true, createdAt: true, proExpiresAt: true } });
+      if (profileTheme !== undefined && !canUseTheme(me, profileTheme || "")) {
+        return res.status(403).json({ error: "That theme is part of noteblock Pro.", code: "pro_required" });
+      }
+      if (accentColor !== undefined && !canUseAccent(me, accentColor)) {
+        return res.status(403).json({ error: "Custom colours are part of noteblock Pro.", code: "pro_required" });
+      }
+    }
     if (profileTheme !== undefined) data.profileTheme = cap(profileTheme, 40);
     if (accentColor !== undefined) {
       if (accentColor && !cssColorOrGradientOk(accentColor, 64)) {

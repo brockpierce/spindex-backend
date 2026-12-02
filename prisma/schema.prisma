@@ -17,6 +17,8 @@ model User {
   avatarUrl    String?
   profileTheme String?
   accentColor  String?
+  // noteblock Pro: when the subscription ends (set by the RevenueCat webhook).
+  proExpiresAt DateTime?
   pageBackground String?
   profileDrawing String?
   resetToken   String?
