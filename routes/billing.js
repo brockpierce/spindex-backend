@@ -9,7 +9,8 @@ const router = express.Router();
 //
 // Env (Render): REVENUECAT_WEBHOOK_AUTH — the Authorization value set on the
 // webhook in RevenueCat; REVENUECAT_SECRET_KEY — secret API key, for /sync.
-const ENTITLEMENT = "pro";
+// The entitlement RevenueCat created for the app ("pro" accepted too).
+const ENTITLEMENTS = ["noteblock_rate_review_music_pro", "pro"];
 
 async function setProExpiry(userId, expiresAt) {
   // updateMany: no throw if the id isn't one of ours (RevenueCat anonymous ids).
@@ -23,7 +24,7 @@ router.post("/revenuecat", async (req, res) => {
   if (!expected || req.headers.authorization !== expected) return res.status(401).json({ error: "unauthorized" });
   const ev = (req.body && req.body.event) || {};
   try {
-    if (Array.isArray(ev.entitlement_ids) && !ev.entitlement_ids.includes(ENTITLEMENT)) return res.json({ ok: true, ignored: "entitlement" });
+    if (Array.isArray(ev.entitlement_ids) && !ev.entitlement_ids.some((e) => ENTITLEMENTS.includes(e))) return res.json({ ok: true, ignored: "entitlement" });
     const ids = [...new Set([ev.app_user_id, ev.original_app_user_id, ...(ev.aliases || [])].filter((x) => typeof x === "string" && !x.startsWith("$RCAnonymousID")))];
     let expiresAt;
     if (ev.type === "CANCELLATION" && ev.cancel_reason === "CUSTOMER_SUPPORT") {
@@ -56,7 +57,8 @@ router.post("/sync", requireAuth, async (req, res, next) => {
         });
         if (r.ok) {
           const d = await r.json();
-          const ent = d && d.subscriber && d.subscriber.entitlements && d.subscriber.entitlements[ENTITLEMENT];
+          const ents = (d && d.subscriber && d.subscriber.entitlements) || {};
+          const ent = ENTITLEMENTS.map((k) => ents[k]).find(Boolean);
           const exp = ent && ent.expires_date ? new Date(ent.expires_date) : null;
           await setProExpiry(req.userId, exp);
         } else {
