@@ -61,6 +61,7 @@ app.use(cors({
 // 3mb and every other route stays at 1mb.
 app.use("/api/posts", express.json({ limit: "3mb" }));
 app.use("/api/users/page-image", express.json({ limit: "2mb" })); // page background photo (base64)
+app.use("/api/users/box-image", express.json({ limit: "2mb" }));  // web2003 box background photo (base64)
 // 1mb is safe now that every image upload is compressed client-side (avatars
 // <=200KB, covers ~a few hundred KB) and capped server-side. It also acts as the
 // backstop for any client that tries to bypass those caps.
@@ -169,6 +170,8 @@ async function ensureColumns() {
     'ALTER TABLE "User" ADD COLUMN "infoSkin" TEXT',
     'ALTER TABLE "User" ADD COLUMN "pageImageLayout" TEXT',
     'CREATE TABLE IF NOT EXISTS "PageImage" ("userId" TEXT NOT NULL PRIMARY KEY, "data" TEXT NOT NULL, "updatedAt" DATETIME NOT NULL)',
+    'ALTER TABLE "User" ADD COLUMN "boxImageLayouts" TEXT',
+    'CREATE TABLE IF NOT EXISTS "BoxImage" ("userId" TEXT NOT NULL, "slot" TEXT NOT NULL, "data" TEXT NOT NULL, "updatedAt" DATETIME NOT NULL, PRIMARY KEY ("userId", "slot"))',
     // New tables are safe here too: IF NOT EXISTS makes them no-ops after the first boot.
     'CREATE TABLE IF NOT EXISTS "AlbumRequest" ("id" TEXT NOT NULL PRIMARY KEY, "userId" TEXT NOT NULL, "title" TEXT NOT NULL, "artistName" TEXT NOT NULL, "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)',
     'CREATE INDEX IF NOT EXISTS "AlbumRequest_createdAt_idx" ON "AlbumRequest"("createdAt")',

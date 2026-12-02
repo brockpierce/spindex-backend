@@ -14,6 +14,19 @@ const PAGE_IMAGE_MAX_BYTES = 700 * 1024;      // page background photo (the app 
 
 // Where the page background image sits: centre (x, y as fractions of the
 // screen) and width (w, fraction of screen width). v busts the image cache.
+const BOX_SLOTS = ["info", "top3"];
+// { info: {url, layout} | null, top3: ... } for a user's web2003 box photos.
+function boxImagesOut(user) {
+  let all = {};
+  try { all = JSON.parse(user.boxImageLayouts || "{}") || {}; } catch { all = {}; }
+  const out = {};
+  for (const slot of BOX_SLOTS) {
+    const lay = parseLayout(all[slot]);
+    out[slot] = lay ? { url: `/api/users/${user.id}/box-image/${slot}?v=${lay.v}`, layout: { x: lay.x, y: lay.y, w: lay.w } } : null;
+  }
+  return out;
+}
+
 function parseLayout(raw) {
   if (!raw) return null;
   try {
@@ -68,6 +81,7 @@ function publicUser(user, followedIds = new Set(), opts = {}) {
         ? { pageImageUrl: `/api/users/${user.id}/page-image?v=${lay.v}`, pageImageLayout: { x: lay.x, y: lay.y, w: lay.w } }
         : { pageImageUrl: null, pageImageLayout: null };
     })(),
+    boxImages: !light && canUsePageImage(user) ? boxImagesOut(user) : null,
     profileDrawing: light ? null : (user.profileDrawing || null),
     age: user.age || null,
     town: user.town || null,
@@ -216,6 +230,54 @@ router.put("/page-image", requireAuth, async (req, res, next) => {
     const lay = parseLayout({ ...(prev || {}), ...(layout || {}), v });
     await prisma.user.update({ where: { id: me.id }, data: { pageImageLayout: JSON.stringify(lay) } });
     res.json({ pageImageUrl: `/api/users/${me.id}/page-image?v=${lay.v}`, pageImageLayout: { x: lay.x, y: lay.y, w: lay.w } });
+  } catch (e) { next(e); }
+});
+
+// PUT /api/users/box-image  { slot: "info"|"top3", image?, layout?, remove? }
+// A background photo for one of the web2003 boxes. Pro only.
+router.put("/box-image", requireAuth, async (req, res, next) => {
+  try {
+    const { slot, image, layout, remove } = req.body || {};
+    if (!BOX_SLOTS.includes(slot)) return res.status(400).json({ error: "Unknown box." });
+    const me = await prisma.user.findUnique({ where: { id: req.userId }, select: { id: true, createdAt: true, proExpiresAt: true, boxImageLayouts: true } });
+    if (!me) return res.status(404).json({ error: "User not found." });
+    let all = {};
+    try { all = JSON.parse(me.boxImageLayouts || "{}") || {}; } catch { all = {}; }
+    if (remove) {
+      await prisma.boxImage.deleteMany({ where: { userId: me.id, slot } });
+      delete all[slot];
+    } else {
+      if (!canUsePageImage(me)) return res.status(403).json({ error: "Box backgrounds are part of noteblock Pro.", code: "pro_required" });
+      const prev = parseLayout(all[slot]);
+      let v = prev ? prev.v : 0;
+      if (image) {
+        const err = validateImageDataUrl(image, PAGE_IMAGE_MAX_BYTES);
+        if (err) return res.status(400).json({ error: err });
+        if (/^data:image\/gif/i.test(image)) return res.status(400).json({ error: "Use a JPEG, PNG or WebP image." });
+        await prisma.boxImage.upsert({ where: { userId_slot: { userId: me.id, slot } }, create: { userId: me.id, slot, data: image }, update: { data: image } });
+        v = Date.now();
+      } else if (!prev) {
+        return res.status(400).json({ error: "Upload an image first." });
+      }
+      all[slot] = parseLayout({ ...(prev || {}), ...(layout || {}), v });
+    }
+    const updated = await prisma.user.update({ where: { id: me.id }, data: { boxImageLayouts: Object.keys(all).length ? JSON.stringify(all) : null } });
+    res.json({ boxImages: boxImagesOut(updated) });
+  } catch (e) { next(e); }
+});
+
+// GET /api/users/:id/box-image/:slot -> the photo itself (versioned URL, cached forever).
+router.get("/:id/box-image/:slot", async (req, res, next) => {
+  try {
+    if (!BOX_SLOTS.includes(req.params.slot)) return res.status(404).end();
+    const row = await prisma.boxImage.findUnique({ where: { userId_slot: { userId: req.params.id, slot: req.params.slot } } });
+    if (!row) return res.status(404).end();
+    const m = /^data:([a-z0-9/+.\-]+);base64,(.*)$/is.exec(row.data);
+    if (!m) return res.status(404).end();
+    res.set("Content-Type", m[1]);
+    res.set("Cache-Control", "public, max-age=31536000, immutable");
+    res.set("Cross-Origin-Resource-Policy", "cross-origin");
+    res.send(Buffer.from(m[2], "base64"));
   } catch (e) { next(e); }
 });
 

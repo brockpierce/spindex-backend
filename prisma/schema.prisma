@@ -35,6 +35,7 @@ model User {
   mood         String?
   infoSkin     String?
   pageImageLayout String? // JSON {x,y,w,v}: where the Pro page background image sits
+  boxImageLayouts String? // JSON {info:{x,y,w,v}, top3:{...}}: Pro web2003 box backgrounds
   interests    String?
   createdAt    DateTime @default(now())
 
@@ -584,4 +585,15 @@ model PageImage {
   userId    String   @id
   data      String
   updatedAt DateTime @updatedAt
+}
+
+// Pro background photos for the web2003 boxes ("info", "top3"). Same reason
+// as PageImage for living outside User.
+model BoxImage {
+  userId    String
+  slot      String
+  data      String
+  updatedAt DateTime @updatedAt
+
+  @@id([userId, slot])
 }
