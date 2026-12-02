@@ -1,4 +1,4 @@
-const { effectiveTheme, effectiveAccent, hasActivePro, isBeta, canUseTheme, canUseAccent, CUSTOM_MOOD_MAX, INFO_SKINS, canUseInfoSkin, canUseMood, effectiveInfoSkin, effectiveMood } = require("../lib/entitlements");
+const { effectiveTheme, effectiveAccent, hasActivePro, isBeta, canUseTheme, canUseAccent, canUsePageBg, effectivePageBg, canUsePageImage, CUSTOM_MOOD_MAX, INFO_SKINS, canUseInfoSkin, canUseMood, effectiveInfoSkin, effectiveMood } = require("../lib/entitlements");
 const express = require("express");
 const prisma = require("../lib/prisma");
 const jwt = require("jsonwebtoken");
@@ -10,6 +10,18 @@ const { BADGES, computeLiveBadges } = require("../lib/badges");
 const router = express.Router();
 
 const PROFILE_DRAWING_MAX_BYTES = 800 * 1024; // canvas doodle; larger than an avatar
+const PAGE_IMAGE_MAX_BYTES = 700 * 1024;      // page background photo (the app compresses to ~300 KB)
+
+// Where the page background image sits: centre (x, y as fractions of the
+// screen) and width (w, fraction of screen width). v busts the image cache.
+function parseLayout(raw) {
+  if (!raw) return null;
+  try {
+    const o = typeof raw === "string" ? JSON.parse(raw) : raw;
+    const num = (n, lo, hi, d) => (Number.isFinite(+n) ? Math.min(hi, Math.max(lo, +n)) : d);
+    return { x: num(o.x, -2, 3, 0.5), y: num(o.y, -2, 3, 0.5), w: num(o.w, 0.1, 6, 1), v: Number.isFinite(+o.v) ? +o.v : 0 };
+  } catch { return null; }
+}
 
 // pageBackground/accentColor are rendered into inline CSS on every visitor's
 // view of a profile. Users pick them from presets / a colour input, but the
@@ -49,7 +61,13 @@ function publicUser(user, followedIds = new Set(), opts = {}) {
     accentColor: effectiveAccent(user),
     isPro: hasActivePro(user),
     isBeta: isBeta(user),
-    pageBackground: light ? null : (user.pageBackground || null),
+    pageBackground: light ? null : effectivePageBg(user),
+    ...(() => {
+      const lay = !light && canUsePageImage(user) ? parseLayout(user.pageImageLayout) : null;
+      return lay
+        ? { pageImageUrl: `/api/users/${user.id}/page-image?v=${lay.v}`, pageImageLayout: { x: lay.x, y: lay.y, w: lay.w } }
+        : { pageImageUrl: null, pageImageLayout: null };
+    })(),
     profileDrawing: light ? null : (user.profileDrawing || null),
     age: user.age || null,
     town: user.town || null,
@@ -93,13 +111,16 @@ router.put("/profile", requireAuth, async (req, res, next) => {
     const { profileTheme, accentColor, pageBackground, profileDrawing, age, town, country, mood, interests, bio, displayName, infoSkin } = req.body;
     const data = {};
     // Pro gating is enforced here, not just in the app's UI.
-    if (profileTheme !== undefined || accentColor !== undefined || infoSkin !== undefined || mood !== undefined) {
+    if (profileTheme !== undefined || accentColor !== undefined || infoSkin !== undefined || mood !== undefined || pageBackground !== undefined) {
       const me = await prisma.user.findUnique({ where: { id: req.userId }, select: { id: true, createdAt: true, proExpiresAt: true } });
       if (profileTheme !== undefined && !canUseTheme(me, profileTheme || "")) {
         return res.status(403).json({ error: "That theme is part of noteblock Pro.", code: "pro_required" });
       }
       if (accentColor !== undefined && !canUseAccent(me, accentColor)) {
         return res.status(403).json({ error: "Custom colours are part of noteblock Pro.", code: "pro_required" });
+      }
+      if (pageBackground !== undefined && !canUsePageBg(me, pageBackground)) {
+        return res.status(403).json({ error: "Custom page colours are part of noteblock Pro.", code: "pro_required" });
       }
       if (infoSkin !== undefined && !canUseInfoSkin(me, infoSkin)) {
         return res.status(403).json({ error: "Info box skins are part of noteblock Pro.", code: "pro_required" });
@@ -168,6 +189,50 @@ router.get("/:username", optionalAuth, async (req, res, next) => {
 // :id may be a user id or a username. Lazily persists newly-earned badges so
 // they're permanent (a later drop below a threshold won't revoke them). Degrades
 // to live-only computation if the UserBadge table hasn't been migrated yet.
+// PUT /api/users/page-image  { image?: dataUrl, layout?: {x,y,w}, remove?: true }
+// Upload/replace the Pro page background image and/or move it. Pro only.
+router.put("/page-image", requireAuth, async (req, res, next) => {
+  try {
+    const me = await prisma.user.findUnique({ where: { id: req.userId }, select: { id: true, createdAt: true, proExpiresAt: true, pageImageLayout: true } });
+    if (!me) return res.status(404).json({ error: "User not found." });
+    if (req.body && req.body.remove) {
+      await prisma.pageImage.deleteMany({ where: { userId: me.id } });
+      await prisma.user.update({ where: { id: me.id }, data: { pageImageLayout: null } });
+      return res.json({ pageImageUrl: null, pageImageLayout: null });
+    }
+    if (!canUsePageImage(me)) return res.status(403).json({ error: "Page background images are part of noteblock Pro.", code: "pro_required" });
+    const { image, layout } = req.body || {};
+    const prev = parseLayout(me.pageImageLayout);
+    let v = prev ? prev.v : 0;
+    if (image) {
+      const err = validateImageDataUrl(image, PAGE_IMAGE_MAX_BYTES);
+      if (err) return res.status(400).json({ error: err });
+      if (/^data:image\/gif/i.test(image)) return res.status(400).json({ error: "Use a JPEG, PNG or WebP image." });
+      await prisma.pageImage.upsert({ where: { userId: me.id }, create: { userId: me.id, data: image }, update: { data: image } });
+      v = Date.now();
+    } else if (!prev) {
+      return res.status(400).json({ error: "Upload an image first." });
+    }
+    const lay = parseLayout({ ...(prev || {}), ...(layout || {}), v });
+    await prisma.user.update({ where: { id: me.id }, data: { pageImageLayout: JSON.stringify(lay) } });
+    res.json({ pageImageUrl: `/api/users/${me.id}/page-image?v=${lay.v}`, pageImageLayout: { x: lay.x, y: lay.y, w: lay.w } });
+  } catch (e) { next(e); }
+});
+
+// GET /api/users/:id/page-image -> the image itself. URLs carry ?v=, so it caches forever.
+router.get("/:id/page-image", async (req, res, next) => {
+  try {
+    const row = await prisma.pageImage.findUnique({ where: { userId: req.params.id } });
+    if (!row) return res.status(404).end();
+    const m = /^data:([a-z0-9/+.\-]+);base64,(.*)$/is.exec(row.data);
+    if (!m) return res.status(404).end();
+    res.set("Content-Type", m[1]);
+    res.set("Cache-Control", "public, max-age=31536000, immutable");
+    res.set("Cross-Origin-Resource-Policy", "cross-origin");
+    res.send(Buffer.from(m[2], "base64"));
+  } catch (e) { next(e); }
+});
+
 router.get("/:id/badges", optionalAuth, async (req, res, next) => {
   try {
     const key = req.params.id;

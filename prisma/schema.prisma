@@ -34,6 +34,7 @@ model User {
   country      String?
   mood         String?
   infoSkin     String?
+  pageImageLayout String? // JSON {x,y,w,v}: where the Pro page background image sits
   interests    String?
   createdAt    DateTime @default(now())
 
@@ -575,4 +576,12 @@ model AlbumRequest {
   createdAt  DateTime @default(now())
 
   @@index([createdAt])
+}
+
+// A Pro user's uploaded page background image. Kept out of User so the
+// (few hundred KB) blob never loads with feeds/lists that include users.
+model PageImage {
+  userId    String   @id
+  data      String
+  updatedAt DateTime @updatedAt
 }
