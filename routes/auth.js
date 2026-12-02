@@ -40,6 +40,11 @@ const codeSendLimiter = rateLimit({
 });
 
 const AVATAR_MAX_BYTES = 200 * 1024; // 200 KB — the client compresses to tens of KB
+// Animated GIF profile pictures are a Noteblock Pro perk. They can't be
+// recompressed in the browser without losing the animation, so they get a
+// bigger (but still bounded — avatars load in every list) allowance.
+const GIF_AVATAR_MAX_BYTES = 512 * 1024;
+const { tier } = require("../lib/entitlements");
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 // Switch RESET_FROM to "noteblock <noreply@mynoteblock.com>" once the domain is verified in Resend.
@@ -401,7 +406,12 @@ router.put("/profile", requireAuth, async (req, res) => {
       // accounts before the migration runs.
       const current = await prisma.user.findUnique({ where: { id: req.userId }, select: { avatarUrl: true } });
       if (!current || current.avatarUrl !== avatarUrl) {
-        const err = validateImageDataUrl(avatarUrl, AVATAR_MAX_BYTES);
+        const isGif = /^data:image\/gif;/i.test(avatarUrl);
+        if (isGif) {
+          const me = await prisma.user.findUnique({ where: { id: req.userId }, select: { id: true, createdAt: true, proExpiresAt: true } });
+          if (tier(me) !== "pro") return res.status(403).json({ error: "GIF profile pictures are part of Noteblock Pro.", code: "pro_required" });
+        }
+        const err = validateImageDataUrl(avatarUrl, isGif ? GIF_AVATAR_MAX_BYTES : AVATAR_MAX_BYTES);
         if (err) return res.status(400).json({ error: err });
       }
       data.avatarUrl = avatarUrl;
