@@ -67,6 +67,17 @@ function cardFromMixShare(share) {
   };
 }
 
+function cardFromQotd(r) {
+  return {
+    itemType: "qotd",
+    id: r.id,
+    username: r.user.username,
+    albumId: r.albumId,
+    questionText: r.questionText,
+    date: r.createdAt,
+  };
+}
+
 // GET /api/feed — personal feed (reviews + text posts from people you follow)
 router.get("/", requireAuth, async (req, res, next) => {
   try {
@@ -80,7 +91,9 @@ router.get("/", requireAuth, async (req, res, next) => {
     const blockedSet = new Set(blockedIds);
     const followedIds = follows.map((f) => f.followedId).filter((id) => !blockedSet.has(id));
 
-    const [reviews, relistens, textPosts, mixShares] = await Promise.all([
+    // Your own question-of-the-day answers show in your feed too.
+    const qotdIds = [...followedIds, userId];
+    const [reviews, relistens, textPosts, mixShares, qotds] = await Promise.all([
       followedIds.length
         ? prisma.review.findMany({ where: { userId: { in: followedIds } }, include: { user: USERNAME }, orderBy: { createdAt: "desc" }, take: 50 })
         : [],
@@ -93,6 +106,7 @@ router.get("/", requireAuth, async (req, res, next) => {
       followedIds.length
         ? prisma.mixShare.findMany({ where: { userId: { in: followedIds } }, include: { user: USERNAME }, orderBy: { createdAt: "desc" }, take: 20 })
         : [],
+      prisma.qotdResponse.findMany({ where: { userId: { in: qotdIds } }, include: { user: USERNAME }, orderBy: { createdAt: "desc" }, take: 30 }),
     ]);
 
     const feed = [
@@ -100,6 +114,7 @@ router.get("/", requireAuth, async (req, res, next) => {
       ...relistens.map(cardFromRelisten),
       ...textPosts.map(cardFromTextPost),
       ...mixShares.map(cardFromMixShare),
+      ...qotds.map(cardFromQotd),
     ].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 50);
 
     res.json({ feed });
@@ -120,7 +135,7 @@ router.get("/public", requireAuth, async (req, res, next) => {
     const blockedIds = await getBlockedIds(req.userId);
     const notBlocked = blockedIds.length ? { userId: { notIn: blockedIds } } : {};
 
-    const [reviews, relistens, textPosts, mixShares] = await Promise.all([
+    const [reviews, relistens, textPosts, mixShares, qotds] = await Promise.all([
       prisma.review.findMany({
         // Written reviews only. `not: null` alone let empty strings through,
         // so a bare rating saved as "" still showed up in the everyone feed.
@@ -148,6 +163,12 @@ router.get("/public", requireAuth, async (req, res, next) => {
         orderBy: { createdAt: "desc" },
         take: limit,
       }),
+      prisma.qotdResponse.findMany({
+        where: { AND: [olderThan, notBlocked] },
+        include: { user: USERNAME },
+        orderBy: { createdAt: "desc" },
+        take: limit,
+      }),
     ]);
 
     const merged = [
@@ -155,6 +176,7 @@ router.get("/public", requireAuth, async (req, res, next) => {
       ...relistens.map(cardFromRelisten),
       ...textPosts.map(cardFromTextPost),
       ...mixShares.map(cardFromMixShare),
+      ...qotds.map(cardFromQotd),
     ].sort((a, b) => new Date(b.date) - new Date(a.date));
 
     const feed = merged.slice(0, limit);
@@ -162,7 +184,7 @@ router.get("/public", requireAuth, async (req, res, next) => {
     // full. Checking only the merge stopped paging once older pages held only
     // reviews (reviews alone return exactly `limit`). null = end, so the client
     // stops offering "load more".
-    const sourceFull = [reviews, relistens, textPosts, mixShares].some((rows) => rows.length === limit);
+    const sourceFull = [reviews, relistens, textPosts, mixShares, qotds].some((rows) => rows.length === limit);
     const nextCursor = feed.length && (merged.length > limit || sourceFull)
       ? feed[feed.length - 1].date
       : null;
