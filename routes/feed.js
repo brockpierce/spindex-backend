@@ -74,6 +74,7 @@ function cardFromQotd(r) {
     username: r.user.username,
     albumId: r.albumId,
     questionText: r.questionText,
+    text: r.text || "",
     date: r.createdAt,
   };
 }

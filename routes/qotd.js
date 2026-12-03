@@ -2,6 +2,9 @@ const express = require("express");
 const prisma = require("../lib/prisma");
 const { requireAuth } = require("../middleware/auth");
 const { itemTraceDeletes } = require("../lib/itemCleanup");
+const { notifyMentions } = require("../lib/notifyMentions");
+
+const TEXT_MAX = 1000;
 const router = express.Router();
 
 // Shape a row the way the feed expects it.
@@ -11,6 +14,7 @@ function shape(r) {
     username: r.user ? r.user.username : null,
     albumId: r.albumId,
     questionText: r.questionText,
+    text: r.text || "",
     date: r.createdAt,
     album: r.album || null,
   };
@@ -49,6 +53,8 @@ router.get("/item/:id", async (req, res, next) => {
 router.post("/", requireAuth, async (req, res, next) => {
   try {
     const { albumId, questionText } = req.body;
+    // Optional "say why" note.
+    const text = typeof req.body.text === "string" ? req.body.text.trim().slice(0, TEXT_MAX) : "";
     if (typeof albumId !== "string" || typeof questionText !== "string" || !albumId || !questionText || questionText.length > 300) {
       return res.status(400).json({ error: "albumId and questionText required." });
     }
@@ -59,11 +65,12 @@ router.post("/", requireAuth, async (req, res, next) => {
     // unique index and returned a 500.
     const row = await prisma.qotdResponse.upsert({
       where: { userId_questionText: { userId: req.userId, questionText } },
-      update: { albumId },
-      create: { userId: req.userId, albumId, questionText },
+      update: { albumId, text: text || null },
+      create: { userId: req.userId, albumId, questionText, text: text || null },
       include: { user: { select: { username: true } }, album: true },
     });
 
+    if (text) notifyMentions(text, req.userId, row.id, { once: true });
     res.status(201).json({ item: shape(row) });
   } catch (e) { next(e); }
 });

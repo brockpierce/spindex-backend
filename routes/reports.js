@@ -5,7 +5,7 @@ const { perUserLimiter } = require("../lib/rateLimit");
 const { deleteUserCompletely } = require("../lib/deleteUser");
 const router = express.Router();
 
-const TYPES = new Set(["post", "comment", "review", "user", "mix"]);
+const TYPES = new Set(["post", "comment", "review", "user", "mix", "qotd"]);
 const reportLimiter = perUserLimiter({ windowMs: 60 * 1000, max: 20, message: "You're reporting too fast." });
 
 const ADMIN_USERNAME = "brock";
@@ -45,6 +45,10 @@ async function resolveReportTarget(type, id) {
       const m = await prisma.mixShare.findUnique({ where: { id }, include: { user: { select: { username: true } } } });
       return m ? { kind: "mix", username: m.user?.username, text: m.caption || "" } : null;
     }
+    if (type === "qotd") {
+      const q = await prisma.qotdResponse.findUnique({ where: { id }, include: { user: { select: { username: true } }, album: { select: { title: true, artistName: true } } } });
+      return q ? { kind: "qotd", username: q.user?.username, text: `${q.questionText} ${q.text || ""}`.trim(), albumId: q.albumId, album: q.album ? `${q.album.title} — ${q.album.artistName}` : null } : null;
+    }
     if (type === "comment") {
       const c = await prisma.reviewComment.findUnique({ where: { id }, include: { user: { select: { username: true } } } });
       return c ? { kind: "comment", username: c.user?.username, text: c.text || "" } : null;
@@ -62,6 +66,8 @@ async function removeReportedContent(type, id) {
     await prisma.textPost.deleteMany({ where: { id } });
   } else if (type === "mix") {
     await prisma.mixShare.deleteMany({ where: { id } });
+  } else if (type === "qotd") {
+    await prisma.qotdResponse.deleteMany({ where: { id } });
   } else if (type === "comment") {
     await prisma.reviewComment.deleteMany({ where: { id } });
   }
@@ -84,6 +90,10 @@ async function reportedContentOwnerId(type, id) {
   if (type === "mix") {
     const m = await prisma.mixShare.findUnique({ where: { id }, select: { userId: true } });
     return m ? m.userId : null;
+  }
+  if (type === "qotd") {
+    const q = await prisma.qotdResponse.findUnique({ where: { id }, select: { userId: true } });
+    return q ? q.userId : null;
   }
   if (type === "comment") {
     const c = await prisma.reviewComment.findUnique({ where: { id }, select: { userId: true } });

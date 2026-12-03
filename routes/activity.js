@@ -222,6 +222,7 @@ router.get("/:username", requireAuth, async (req, res, next) => {
         id: q.id,
         date: q.createdAt,
         questionText: q.questionText,
+        text: q.text || "",
         albumId: q.albumId,
         albumTitle: q.album ? q.album.title : null,
         albumArtist: q.album ? q.album.artistName : null,
