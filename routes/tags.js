@@ -94,7 +94,9 @@ router.get("/:tag/albums", async (req, res, next) => {
 });
 
 // GET /api/tags/:tag/mixes — public album mixes holding at least one album
-// with this tag (a mix's tags come from its albums). Newest-updated first.
+// with this tag (a mix's tags come from its albums). Most-saved first; mixes
+// with the same number of saves (including none) come in random order, so the
+// top of the list isn't always the same unsaved mixes.
 router.get("/:tag/mixes", optionalAuth, async (req, res, next) => {
   try {
     const tag = (req.params.tag || "").trim().toLowerCase();
@@ -106,10 +108,15 @@ router.get("/:tag/mixes", optionalAuth, async (req, res, next) => {
         ...(blocked.length ? { userId: { notIn: blocked } } : {}),
         items: { some: { album: { albumTags: { some: { tag } } } } },
       },
-      include: { items: { orderBy: { position: "asc" } }, user: { select: { username: true } } },
+      include: { items: { orderBy: { position: "asc" } }, user: { select: { username: true } }, _count: { select: { savedBy: true } } },
       orderBy: { updatedAt: "desc" },
-      take: 30,
+      take: 60,
     });
+    for (let i = mixes.length - 1; i > 0; i--) {
+      const k = Math.floor(Math.random() * (i + 1));
+      [mixes[i], mixes[k]] = [mixes[k], mixes[i]];
+    }
+    mixes.sort((a, b) => b._count.savedBy - a._count.savedBy);
     const tags = await tagsForMixes(mixes);
     res.json({ mixes: await Promise.all(mixes.map(async (m) => ({
       id: m.id,
@@ -117,6 +124,7 @@ router.get("/:tag/mixes", optionalAuth, async (req, res, next) => {
       description: m.description || "",
       isPublic: true,
       owner: m.user ? m.user.username : null,
+      saves: m._count.savedBy,
       tags: tags[m.id] || [],
       albums: await embedAlbums(m.items),
     }))) });
