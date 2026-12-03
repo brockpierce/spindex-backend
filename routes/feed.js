@@ -1,4 +1,5 @@
 const express = require("express");
+const { qotdVisibleTo } = require("../lib/qotdLaunch");
 const prisma = require("../lib/prisma");
 const { requireAuth } = require("../middleware/auth");
 const { getBlockedIds } = require("../lib/blocks");
@@ -107,7 +108,9 @@ router.get("/", requireAuth, async (req, res, next) => {
       followedIds.length
         ? prisma.mixShare.findMany({ where: { userId: { in: followedIds } }, include: { user: USERNAME }, orderBy: { createdAt: "desc" }, take: 20 })
         : [],
-      prisma.qotdResponse.findMany({ where: { userId: { in: qotdIds } }, include: { user: USERNAME }, orderBy: { createdAt: "desc" }, take: 30 }),
+      qotdVisibleTo(userId)
+        ? prisma.qotdResponse.findMany({ where: { userId: { in: qotdIds } }, include: { user: USERNAME }, orderBy: { createdAt: "desc" }, take: 30 })
+        : [],
     ]);
 
     const feed = [
@@ -164,12 +167,14 @@ router.get("/public", requireAuth, async (req, res, next) => {
         orderBy: { createdAt: "desc" },
         take: limit,
       }),
-      prisma.qotdResponse.findMany({
-        where: { AND: [olderThan, notBlocked] },
-        include: { user: USERNAME },
-        orderBy: { createdAt: "desc" },
-        take: limit,
-      }),
+      qotdVisibleTo(req.userId)
+        ? prisma.qotdResponse.findMany({
+            where: { AND: [olderThan, notBlocked] },
+            include: { user: USERNAME },
+            orderBy: { createdAt: "desc" },
+            take: limit,
+          })
+        : [],
     ]);
 
     const merged = [

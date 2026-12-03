@@ -2,6 +2,7 @@ const express = require("express");
 const prisma = require("../lib/prisma");
 const { requireAuth } = require("../middleware/auth");
 const { isBlockedBetween } = require("../lib/blocks");
+const { qotdVisibleTo } = require("../lib/qotdLaunch");
 const router = express.Router();
 
 const PAGE = 25;
@@ -85,7 +86,8 @@ router.get("/:username", requireAuth, async (req, res, next) => {
     const wantLikes = filter === "all" || filter === "likes";
     const wantComments = filter === "all" || filter === "comments";
     const wantPosts = filter === "all" || filter === "posts";
-    const wantQotd = filter === "all" || filter === "qotd";
+    const qotdOn = qotdVisibleTo(req.userId);
+    const wantQotd = qotdOn && (filter === "all" || filter === "qotd");
 
     const [reviews, relistens, likes, comments, posts, qotds, reviewCount, relistenCount, likeCount, commentCount, postCount, qotdCount] = await Promise.all([
       wantReviews
@@ -139,7 +141,7 @@ router.get("/:username", requireAuth, async (req, res, next) => {
       prisma.reviewReaction.count({ where: { userId: user.id, kind: "heart" } }),
       prisma.reviewComment.count({ where: { userId: user.id } }),
       prisma.textPost.count({ where: { userId: user.id } }),
-      prisma.qotdResponse.count({ where: { userId: user.id } }),
+      qotdOn ? prisma.qotdResponse.count({ where: { userId: user.id } }) : 0,
     ]);
 
     const targetIds = [

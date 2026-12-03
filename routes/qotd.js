@@ -1,6 +1,7 @@
 const express = require("express");
 const prisma = require("../lib/prisma");
-const { requireAuth } = require("../middleware/auth");
+const { requireAuth, optionalAuth } = require("../middleware/auth");
+const { qotdLaunched, qotdVisibleTo, qotdLaunchDay } = require("../lib/qotdLaunch");
 const { itemTraceDeletes } = require("../lib/itemCleanup");
 const { notifyMentions } = require("../lib/notifyMentions");
 
@@ -22,8 +23,15 @@ function shape(r) {
 
 // GET /api/qotd?question=...  — answers, newest first.
 // Without ?question returns the most recent across all questions.
-router.get("/", async (req, res, next) => {
+// GET /api/qotd/status — whether QOTD is live (or visible to this caller, the
+// admin before launch) and which day is day 1 of the first-week questions.
+router.get("/status", optionalAuth, (req, res) => {
+  res.json({ launched: qotdLaunched(), visible: qotdVisibleTo(req.userId), launchDay: qotdLaunchDay() });
+});
+
+router.get("/", optionalAuth, async (req, res, next) => {
   try {
+    if (!qotdVisibleTo(req.userId)) return res.json({ items: [] });
     const question = req.query.question;
     const items = await prisma.qotdResponse.findMany({
       where: question ? { questionText: question } : {},
@@ -36,8 +44,9 @@ router.get("/", async (req, res, next) => {
 });
 
 // GET /api/qotd/item/:id — one answer, for opening it from a push notification.
-router.get("/item/:id", async (req, res, next) => {
+router.get("/item/:id", optionalAuth, async (req, res, next) => {
   try {
+    if (!qotdVisibleTo(req.userId)) return res.status(404).json({ error: "Not found." });
     const row = await prisma.qotdResponse.findUnique({
       where: { id: req.params.id },
       include: { user: { select: { username: true } }, album: true },
@@ -52,6 +61,7 @@ router.get("/item/:id", async (req, res, next) => {
 // rather than stacking duplicates, matching the unique index.
 router.post("/", requireAuth, async (req, res, next) => {
   try {
+    if (!qotdVisibleTo(req.userId)) return res.status(403).json({ error: "Question of the day isn't live yet." });
     const { albumId, questionText } = req.body;
     // Optional "say why" note.
     const text = typeof req.body.text === "string" ? req.body.text.trim().slice(0, TEXT_MAX) : "";
