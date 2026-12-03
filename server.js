@@ -175,6 +175,8 @@ async function ensureColumns() {
     // New tables are safe here too: IF NOT EXISTS makes them no-ops after the first boot.
     'CREATE TABLE IF NOT EXISTS "AlbumRequest" ("id" TEXT NOT NULL PRIMARY KEY, "userId" TEXT NOT NULL, "title" TEXT NOT NULL, "artistName" TEXT NOT NULL, "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)',
     'CREATE INDEX IF NOT EXISTS "AlbumRequest_createdAt_idx" ON "AlbumRequest"("createdAt")',
+    // Small key/value store for server bookkeeping (e.g. the last day the QOTD push went out).
+    'CREATE TABLE IF NOT EXISTS "AppState" ("key" TEXT NOT NULL PRIMARY KEY, "value" TEXT NOT NULL)',
   ];
   for (const sql of adds) {
     try { await prisma.$executeRawUnsafe(sql); console.log("schema guard applied:", sql); }
@@ -184,4 +186,5 @@ async function ensureColumns() {
 
 ensureColumns().finally(() => {
   app.listen(PORT, () => console.log(`Server running at http://localhost:${PORT}`));
+  require("./lib/qotdPush").startQotdPush();
 });

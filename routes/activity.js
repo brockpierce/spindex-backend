@@ -73,7 +73,7 @@ router.get("/:username", requireAuth, async (req, res, next) => {
     // Blocking hides a person's activity in both directions, like their posts.
     if (await isBlockedBetween(req.userId, user.id)) return res.status(404).json({ error: "User not found." });
 
-    const filter = ["reviews", "posts", "likes", "comments"].includes(req.query.filter)
+    const filter = ["reviews", "posts", "likes", "comments", "qotd"].includes(req.query.filter)
       ? req.query.filter
       : "all";
 
@@ -85,8 +85,9 @@ router.get("/:username", requireAuth, async (req, res, next) => {
     const wantLikes = filter === "all" || filter === "likes";
     const wantComments = filter === "all" || filter === "comments";
     const wantPosts = filter === "all" || filter === "posts";
+    const wantQotd = filter === "all" || filter === "qotd";
 
-    const [reviews, relistens, likes, comments, posts, reviewCount, relistenCount, likeCount, commentCount, postCount] = await Promise.all([
+    const [reviews, relistens, likes, comments, posts, qotds, reviewCount, relistenCount, likeCount, commentCount, postCount, qotdCount] = await Promise.all([
       wantReviews
         ? prisma.review.findMany({
             where: { userId: user.id, ...olderThan },
@@ -125,11 +126,20 @@ router.get("/:username", requireAuth, async (req, res, next) => {
             take: PAGE + 1,
           })
         : [],
+      wantQotd
+        ? prisma.qotdResponse.findMany({
+            where: { userId: user.id, ...olderThan },
+            orderBy: { createdAt: "desc" },
+            take: PAGE + 1,
+            include: { album: { select: { title: true, artistName: true, coverArtUrl: true } } },
+          })
+        : [],
       prisma.review.count({ where: { userId: user.id } }),
       prisma.relisten.count({ where: { userId: user.id } }),
       prisma.reviewReaction.count({ where: { userId: user.id, kind: "heart" } }),
       prisma.reviewComment.count({ where: { userId: user.id } }),
       prisma.textPost.count({ where: { userId: user.id } }),
+      prisma.qotdResponse.count({ where: { userId: user.id } }),
     ]);
 
     const targetIds = [
@@ -206,6 +216,19 @@ router.get("/:username", requireAuth, async (req, res, next) => {
       });
     }
 
+    for (const q of qotds) {
+      rows.push({
+        type: "qotd",
+        id: q.id,
+        date: q.createdAt,
+        questionText: q.questionText,
+        albumId: q.albumId,
+        albumTitle: q.album ? q.album.title : null,
+        albumArtist: q.album ? q.album.artistName : null,
+        coverArtUrl: q.album && q.album.coverArtUrl !== "none" ? q.album.coverArtUrl : null,
+      });
+    }
+
     rows.sort((a, b) => new Date(b.date) - new Date(a.date));
     const page = rows.slice(0, PAGE);
     // "Has more" is based on the raw fetched arrays (each capped at PAGE+1),
@@ -217,6 +240,7 @@ router.get("/:username", requireAuth, async (req, res, next) => {
       likes.length > PAGE ||
       comments.length > PAGE ||
       posts.length > PAGE ||
+      qotds.length > PAGE ||
       rows.length > PAGE;
     const nextCursor = hasMore && page.length
       ? page[page.length - 1].date
@@ -226,7 +250,7 @@ router.get("/:username", requireAuth, async (req, res, next) => {
       username: user.username,
       items: page,
       nextCursor,
-      counts: { reviews: reviewCount + relistenCount, posts: postCount, likes: likeCount, comments: commentCount },
+      counts: { reviews: reviewCount + relistenCount, posts: postCount, likes: likeCount, comments: commentCount, qotd: qotdCount },
     });
   } catch (e) { next(e); }
 });
