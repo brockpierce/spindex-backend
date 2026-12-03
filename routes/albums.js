@@ -1,6 +1,7 @@
 const express = require("express");
 const prisma = require("../lib/prisma");
-const { requireAuth } = require("../middleware/auth");
+const { requireAuth, optionalAuth } = require("../middleware/auth");
+const { getBlockedIds } = require("../lib/blocks");
 const { getCoverArtUrl } = require("../lib/coverart");
 const { enrichInBackground } = require("../lib/discogs");
 const { makeCoverHandler, withCachedCover } = require("../lib/covercache");
@@ -307,6 +308,44 @@ router.get("/covers/:mbid", coverHandler);
 
 // GET /api/albums/:id/tags -- read-only, public
 // Defined BEFORE /:id so Express matches this more specific route first.
+// GET /api/albums/:id/listeners — everyone who's logged this album: reviewers
+// (with their score) first, newest first, then people who only marked it
+// listened (rating null). One entry per person.
+router.get("/:id/listeners", optionalAuth, async (req, res, next) => {
+  try {
+    const albumId = req.params.id;
+    const blocked = req.userId ? await getBlockedIds(req.userId) : [];
+    const notBlocked = blocked.length ? { userId: { notIn: blocked } } : {};
+    const [reviews, listened] = await Promise.all([
+      prisma.review.findMany({
+        where: { albumId, ...notBlocked },
+        select: { userId: true, rating: true, user: { select: { username: true } } },
+        orderBy: { createdAt: "desc" },
+        take: 60,
+      }),
+      prisma.listenStatus.findMany({
+        where: { albumId, status: "listened", ...notBlocked },
+        select: { userId: true, user: { select: { username: true } } },
+        orderBy: { createdAt: "desc" },
+        take: 60,
+      }),
+    ]);
+    const seen = new Set();
+    const listeners = [];
+    for (const r of reviews) {
+      if (!r.user || seen.has(r.userId)) continue;
+      seen.add(r.userId);
+      listeners.push({ username: r.user.username, rating: r.rating });
+    }
+    for (const l of listened) {
+      if (!l.user || seen.has(l.userId)) continue;
+      seen.add(l.userId);
+      listeners.push({ username: l.user.username, rating: null });
+    }
+    res.json({ listeners: listeners.slice(0, 60) });
+  } catch (e) { next(e); }
+});
+
 router.get("/:id/tags", async (req, res, next) => {
   try {
     const rows = await prisma.albumTag.findMany({
