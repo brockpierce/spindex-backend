@@ -1,6 +1,9 @@
 const express = require("express");
 const prisma = require("../lib/prisma");
 const { withCachedCover } = require("../lib/covercache");
+const { optionalAuth } = require("../middleware/auth");
+const { getBlockedIds } = require("../lib/blocks");
+const { embedAlbums, tagsForMixes } = require("../lib/mixShape");
 const router = express.Router();
 
 // GET /api/tags/popular?limit=N
@@ -87,6 +90,36 @@ router.get("/:tag/albums", async (req, res, next) => {
       nextOffset,
       ...(decadeRows ? { decades: decadeRows.map((r) => Number(r.d)) } : {}),
     });
+  } catch (e) { next(e); }
+});
+
+// GET /api/tags/:tag/mixes — public album mixes holding at least one album
+// with this tag (a mix's tags come from its albums). Newest-updated first.
+router.get("/:tag/mixes", optionalAuth, async (req, res, next) => {
+  try {
+    const tag = (req.params.tag || "").trim().toLowerCase();
+    if (!tag) return res.json({ mixes: [] });
+    const blocked = req.userId ? await getBlockedIds(req.userId) : [];
+    const mixes = await prisma.albumMix.findMany({
+      where: {
+        isPublic: true,
+        ...(blocked.length ? { userId: { notIn: blocked } } : {}),
+        items: { some: { album: { albumTags: { some: { tag } } } } },
+      },
+      include: { items: { orderBy: { position: "asc" } }, user: { select: { username: true } } },
+      orderBy: { updatedAt: "desc" },
+      take: 30,
+    });
+    const tags = await tagsForMixes(mixes);
+    res.json({ mixes: await Promise.all(mixes.map(async (m) => ({
+      id: m.id,
+      title: m.title,
+      description: m.description || "",
+      isPublic: true,
+      owner: m.user ? m.user.username : null,
+      tags: tags[m.id] || [],
+      albums: await embedAlbums(m.items),
+    }))) });
   } catch (e) { next(e); }
 });
 

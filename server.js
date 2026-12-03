@@ -176,6 +176,8 @@ async function ensureColumns() {
     'CREATE TABLE IF NOT EXISTS "AlbumRequest" ("id" TEXT NOT NULL PRIMARY KEY, "userId" TEXT NOT NULL, "title" TEXT NOT NULL, "artistName" TEXT NOT NULL, "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)',
     'CREATE INDEX IF NOT EXISTS "AlbumRequest_createdAt_idx" ON "AlbumRequest"("createdAt")',
     'ALTER TABLE "QotdResponse" ADD COLUMN "text" TEXT',
+    'ALTER TABLE "DirectMessage" ADD COLUMN "attachType" TEXT',
+    'ALTER TABLE "DirectMessage" ADD COLUMN "attachId" TEXT',
     // Small key/value store for server bookkeeping (e.g. the last day the QOTD push went out).
     'CREATE TABLE IF NOT EXISTS "AppState" ("key" TEXT NOT NULL PRIMARY KEY, "value" TEXT NOT NULL)',
   ];

@@ -401,6 +401,9 @@ model DirectMessage {
   conversationId String
   senderId       String
   text           String
+  // A shared album or album mix ("album" | "mix") and its id.
+  attachType     String?
+  attachId       String?
   createdAt      DateTime @default(now())
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)

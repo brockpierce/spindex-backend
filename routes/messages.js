@@ -4,9 +4,70 @@ const { requireAuth } = require("../middleware/auth");
 const { perUserLimiter } = require("../lib/rateLimit");
 const { getBlockedIds, isBlockedBetween } = require("../lib/blocks");
 const { pushForMessage } = require("../lib/push");
+const { withCachedCover } = require("../lib/covercache");
+const { embedAlbums } = require("../lib/mixShape");
 const router = express.Router();
 
 const sendLimiter = perUserLimiter({ windowMs: 60 * 1000, max: 30, message: "You're sending messages too fast." });
+
+// --- Shared albums & mixes -------------------------------------------------
+// A message can carry one album or album mix (attachType/attachId). Its text is
+// the sender's note, or when they wrote none, an auto label like
+// "shared an album: Loveless — My Bloody Valentine" — so older app builds,
+// conversation previews and push alerts still read sensibly. Clients that
+// render the card hide the auto label.
+const ATTACH_TYPES = new Set(["album", "mix"]);
+const SHARE_MAX_RECIPIENTS = 15;
+const isAutoLabel = (t) => /^shared (an album|a mix): /.test(t || "");
+
+function attachLabel(type, item) {
+  if (type === "album") return `shared an album: ${item.title}${item.artistName ? " — " + item.artistName : ""}`;
+  return `shared a mix: ${item.title}`;
+}
+
+// Resolve the cards for a page of messages: albums and mixes in two queries.
+async function resolveAttachments(messages, viewerId) {
+  const albumIds = [...new Set(messages.filter((m) => m.attachType === "album").map((m) => m.attachId))];
+  const mixIds = [...new Set(messages.filter((m) => m.attachType === "mix").map((m) => m.attachId))];
+  const out = {};
+  if (albumIds.length) {
+    const rows = await prisma.album.findMany({ where: { id: { in: albumIds } }, select: { id: true, title: true, artistName: true, coverArtUrl: true, releaseYear: true } });
+    for (const a of rows) out["album:" + a.id] = withCachedCover(a);
+  }
+  if (mixIds.length) {
+    const rows = await prisma.albumMix.findMany({
+      where: { id: { in: mixIds } },
+      include: { items: { orderBy: { position: "asc" } }, user: { select: { username: true } } },
+    });
+    for (const m of rows) {
+      // A mix made private since it was shared shows as unavailable, except to its owner.
+      if (m.isPublic === false && m.userId !== viewerId) continue;
+      out["mix:" + m.id] = { id: m.id, title: m.title, owner: m.user ? m.user.username : null, count: m.items.length, albums: await embedAlbums(m.items.slice(0, 3)) };
+    }
+  }
+  return out;
+}
+
+function shapeMessage(m, viewerId, attachments = {}) {
+  const base = { id: m.id, text: m.text, senderUsername: m.sender.username, createdAt: m.createdAt, isOwn: m.senderId === viewerId };
+  if (!m.attachType) return base;
+  const data = attachments[m.attachType + ":" + m.attachId] || null;
+  return {
+    ...base,
+    text: isAutoLabel(m.text) ? "" : m.text,
+    attachment: { type: m.attachType, id: m.attachId, [m.attachType]: data },
+  };
+}
+
+async function findOrCreateConversation(meId, otherId) {
+  const existing = await prisma.conversation.findFirst({
+    where: { AND: [{ participants: { some: { userId: meId } } }, { participants: { some: { userId: otherId } } }] },
+    select: { id: true },
+  });
+  if (existing) return existing.id;
+  const conv = await prisma.conversation.create({ data: { participants: { create: [{ userId: meId }, { userId: otherId }] } } });
+  return conv.id;
+}
 
 // GET /api/messages/conversations — list all conversations for current user
 router.get("/conversations", requireAuth, async (req, res, next) => {
@@ -130,7 +191,8 @@ router.get("/conversations/:id", requireAuth, async (req, res, next) => {
       data: { lastReadAt: new Date() }
     });
 
-    res.json({ messages: messages.map((m) => ({ id: m.id, text: m.text, senderUsername: m.sender.username, createdAt: m.createdAt, isOwn: m.senderId === req.userId })), hasMore, otherUser });
+    const attachments = await resolveAttachments(messages, req.userId);
+    res.json({ messages: messages.map((m) => shapeMessage(m, req.userId, attachments)), hasMore, otherUser });
   } catch (e) { next(e); }
 });
 
@@ -163,6 +225,42 @@ router.post("/conversations/:id", requireAuth, sendLimiter, async (req, res, nex
     for (const o of others) pushForMessage({ recipientId: o.userId, senderId: req.userId, conversationId: req.params.id, text: message.text });
 
     res.status(201).json({ message: { id: message.id, text: message.text, senderUsername: message.sender.username, createdAt: message.createdAt, isOwn: true } });
+  } catch (e) { next(e); }
+});
+
+// POST /api/messages/share  { usernames: [..], type: "album"|"mix", id, text? }
+// Sends an album or mix to one or more people as a DM card, each in their own
+// conversation (started if needed). Blocked or unknown usernames are skipped.
+router.post("/share", requireAuth, sendLimiter, async (req, res, next) => {
+  try {
+    const { type, id } = req.body;
+    const usernames = Array.isArray(req.body.usernames) ? [...new Set(req.body.usernames.filter((u) => typeof u === "string" && u))] : [];
+    const note = typeof req.body.text === "string" ? req.body.text.trim().slice(0, 2000) : "";
+    if (!ATTACH_TYPES.has(type) || typeof id !== "string" || !id) return res.status(400).json({ error: "type and id required." });
+    if (!usernames.length) return res.status(400).json({ error: "Pick someone to send it to." });
+    if (usernames.length > SHARE_MAX_RECIPIENTS) return res.status(400).json({ error: `You can send to up to ${SHARE_MAX_RECIPIENTS} people at once.` });
+
+    const item = type === "album"
+      ? await prisma.album.findUnique({ where: { id }, select: { id: true, title: true, artistName: true } })
+      : await prisma.albumMix.findUnique({ where: { id }, select: { id: true, title: true, isPublic: true, userId: true } });
+    if (!item || (type === "mix" && item.isPublic === false && item.userId !== req.userId)) {
+      return res.status(404).json({ error: type === "album" ? "Album not found." : "Mix not found." });
+    }
+    const text = note || attachLabel(type, item);
+
+    const users = await prisma.user.findMany({ where: { username: { in: usernames } }, select: { id: true, username: true } });
+    const sent = [];
+    for (const u of users) {
+      if (u.id === req.userId) continue;
+      if (await isBlockedBetween(req.userId, u.id)) continue;
+      const conversationId = await findOrCreateConversation(req.userId, u.id);
+      await prisma.directMessage.create({ data: { conversationId, senderId: req.userId, text, attachType: type, attachId: id } });
+      await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
+      pushForMessage({ recipientId: u.id, senderId: req.userId, conversationId, text });
+      sent.push({ username: u.username, conversationId });
+    }
+    if (!sent.length) return res.status(400).json({ error: "Couldn't send to anyone you picked." });
+    res.status(201).json({ sent });
   } catch (e) { next(e); }
 });
 

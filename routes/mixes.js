@@ -1,29 +1,9 @@
 const express = require("express");
 const prisma = require("../lib/prisma");
 const { requireAuth, optionalAuth } = require("../middleware/auth");
-const { withCachedCover } = require("../lib/covercache");
+const { embedAlbums, tagsForMixes } = require("../lib/mixShape");
 const { itemTraceDeletes } = require("../lib/itemCleanup");
 const router = express.Router();
-
-// Attach each item's album (with a disk-cached cover URL) so clients can render
-// cover art in one request instead of fetching every album separately. One bulk
-// query, not one per album. `album` is null for an album row that no longer
-// exists. Fields are trimmed to what the cover stack and detail views need.
-async function embedAlbums(items) {
-  const base = items.map((i) => ({ albumId: i.albumId, note: i.note || "" }));
-  const ids = [...new Set(items.map((i) => i.albumId).filter(Boolean))];
-  if (!ids.length) return base.map((b) => ({ ...b, album: null }));
-  const rows = await prisma.album.findMany({
-    where: { id: { in: ids } },
-    select: {
-      id: true, title: true, artistName: true, coverArtUrl: true,
-      musicbrainzId: true, releaseYear: true, releaseType: true,
-    },
-  });
-  const byId = {};
-  for (const a of rows) byId[a.id] = withCachedCover(a);
-  return base.map((b) => ({ ...b, album: byId[b.albumId] || null }));
-}
 
 // GET /api/mixes — list current user's album mixes
 router.get("/", requireAuth, async (req, res, next) => {
@@ -36,11 +16,13 @@ router.get("/", requireAuth, async (req, res, next) => {
       orderBy: { createdAt: "desc" },
     });
     // Shape to match frontend expectations: { id, title, description, albums: [{ albumId, note, album }] }
+    const tags = await tagsForMixes(mixes);
     const shaped = await Promise.all(mixes.map(async (m) => ({
       id: m.id,
       title: m.title,
       description: m.description || "",
       isPublic: m.isPublic !== false,
+      tags: tags[m.id] || [],
       albums: await embedAlbums(m.items),
     })));
     res.json({ mixes: shaped });
@@ -91,11 +73,13 @@ router.get("/user/:userId", async (req, res, next) => {
       include: { items: { orderBy: { position: "asc" } } },
       orderBy: { createdAt: "desc" },
     });
+    const tags = await tagsForMixes(mixes);
     res.json({ mixes: await Promise.all(mixes.map(async (m) => ({
       id: m.id,
       title: m.title,
       description: m.description || "",
       isPublic: true,
+      tags: tags[m.id] || [],
       albums: await embedAlbums(m.items),
     }))) });
   } catch (e) { next(e); }
@@ -111,7 +95,9 @@ router.get("/saved", requireAuth, async (req, res, next) => {
     });
     // A mix its owner has since made private drops out of everyone else's saves.
     const visible = saved.filter((s) => s.mix && (s.mix.isPublic !== false || s.mix.userId === req.userId));
+    const tags = await tagsForMixes(visible.map((s) => s.mix));
     const mixes = await Promise.all(visible.map(async (s) => ({
+      tags: tags[s.mix.id] || [],
       id: s.mix.id,
       title: s.mix.title,
       description: s.mix.description || "",
@@ -138,12 +124,14 @@ router.get("/:id", optionalAuth, async (req, res, next) => {
     }
     // Attach album records (with disk-cached cover URLs) so clients can render
     // cover art without having browsed these albums first. One extra query.
+    const tags = await tagsForMixes([m]);
     res.json({ mix: {
       id: m.id,
       title: m.title,
       description: m.description || "",
       isPublic: m.isPublic !== false,
       owner: m.user ? m.user.username : null,
+      tags: tags[m.id] || [],
       albums: await embedAlbums(m.items),
     } });
   } catch (e) { next(e); }
