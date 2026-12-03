@@ -103,12 +103,19 @@ router.get("/conversations/:id", requireAuth, async (req, res, next) => {
     });
     if (!participant) return res.status(403).json({ error: "Not in this conversation." });
 
-    const messages = await prisma.directMessage.findMany({
-      where: { conversationId: req.params.id },
+    // The NEWEST page of messages (oldest-first for display). It used to be the
+    // first 100 ever sent, so a thread past 100 stopped showing new messages.
+    // ?before=<ISO time> pages back through older ones.
+    const PAGE = 150;
+    const before = req.query.before ? new Date(String(req.query.before)) : null;
+    const newestFirst = await prisma.directMessage.findMany({
+      where: { conversationId: req.params.id, ...(before && !isNaN(before) ? { createdAt: { lt: before } } : {}) },
       include: { sender: { select: { username: true } } },
-      orderBy: { createdAt: "asc" },
-      take: 100,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: PAGE + 1,
     });
+    const hasMore = newestFirst.length > PAGE;
+    const messages = newestFirst.slice(0, PAGE).reverse();
 
     // Get other participant
     const allParticipants = await prisma.conversationParticipant.findMany({
@@ -123,7 +130,7 @@ router.get("/conversations/:id", requireAuth, async (req, res, next) => {
       data: { lastReadAt: new Date() }
     });
 
-    res.json({ messages: messages.map((m) => ({ id: m.id, text: m.text, senderUsername: m.sender.username, createdAt: m.createdAt, isOwn: m.senderId === req.userId })), otherUser });
+    res.json({ messages: messages.map((m) => ({ id: m.id, text: m.text, senderUsername: m.sender.username, createdAt: m.createdAt, isOwn: m.senderId === req.userId })), hasMore, otherUser });
   } catch (e) { next(e); }
 });
 
