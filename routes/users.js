@@ -74,6 +74,7 @@ function publicUser(user, followedIds = new Set(), opts = {}) {
     accentColor: effectiveAccent(user),
     isPro: hasActivePro(user),
     isBeta: isBeta(user),
+    verified: VERIFIED_TYPES.includes(user.verified) ? user.verified : null,
     pageBackground: light ? null : effectivePageBg(user),
     ...(() => {
       const lay = !light && canUsePageImage(user) ? parseLayout(user.pageImageLayout) : null;
@@ -104,6 +105,21 @@ async function getFollowedIds(req) {
     return new Set(follows.map((f) => f.followedId));
   } catch { return new Set(); }
 }
+
+const VERIFIED_TYPES = ["verified", "artist", "staff"];
+
+// GET /api/users/verified — { username: type } for every badged account. The
+// list is tiny, so clients load it once and draw the seal next to any name
+// (posts, comments, lists) without each endpoint having to carry the flag.
+router.get("/verified", async (req, res, next) => {
+  try {
+    const rows = await prisma.user.findMany({ where: { verified: { in: VERIFIED_TYPES } }, select: { username: true, verified: true } });
+    const out = {};
+    rows.forEach((r) => { out[r.username] = r.verified; });
+    res.set("Cache-Control", "public, max-age=300");
+    res.json({ verified: out });
+  } catch (e) { next(e); }
+});
 
 router.get("/", async (req, res, next) => {
   try {

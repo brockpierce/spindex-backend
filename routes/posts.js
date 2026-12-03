@@ -41,6 +41,31 @@ router.get("/", requireAuth, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// GET /api/posts/user/:username — a user's recent text posts, shaped like feed
+// cards (image metadata only). Public, like the rest of a profile; used for
+// the "recent posts" section on the official @noteblock announcements page.
+router.get("/user/:username", async (req, res, next) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { username: String(req.params.username) }, select: { id: true, username: true } });
+    if (!user) return res.status(404).json({ error: "User not found." });
+    const posts = await prisma.textPost.findMany({
+      where: { userId: user.id },
+      include: { images: { select: IMAGE_META_SELECT, orderBy: { position: "asc" } } },
+      orderBy: { createdAt: "desc" },
+      take: 30,
+    });
+    res.json({ posts: posts.map((p) => ({
+      itemType: "textpost",
+      id: p.id,
+      username: user.username,
+      text: p.text,
+      date: p.createdAt,
+      imageCount: p.images.length,
+      images: p.images,
+    })) });
+  } catch (e) { next(e); }
+});
+
 // POST /api/posts — create a text post with 0-3 optional images
 router.post("/", requireAuth, postCreateLimiter, async (req, res, next) => {
   try {

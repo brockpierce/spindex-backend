@@ -13,6 +13,7 @@ model User {
   passwordHash String
   username     String   @unique
   displayName  String
+  verified     String?  // null, "verified", "artist" or "staff" — drives the seal badge
   bio          String?
   avatarUrl    String?
   profileTheme String?

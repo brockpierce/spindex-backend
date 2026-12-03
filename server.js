@@ -180,11 +180,22 @@ async function ensureColumns() {
     'ALTER TABLE "DirectMessage" ADD COLUMN "attachId" TEXT',
     // Small key/value store for server bookkeeping (e.g. the last day the QOTD push went out).
     'CREATE TABLE IF NOT EXISTS "AppState" ("key" TEXT NOT NULL PRIMARY KEY, "value" TEXT NOT NULL)',
+    'ALTER TABLE "User" ADD COLUMN "verified" TEXT',
   ];
   for (const sql of adds) {
     try { await prisma.$executeRawUnsafe(sql); console.log("schema guard applied:", sql); }
     catch (e) { /* column already exists — expected on every boot after the first */ }
   }
+  // One-time: the official @noteblock account gets the verified seal. Recorded
+  // in AppState so clearing it later by hand isn't undone on the next boot.
+  try {
+    const done = await prisma.$queryRawUnsafe('SELECT "value" FROM "AppState" WHERE "key" = \'verifiedSeed\'');
+    if (!done.length) {
+      await prisma.$executeRawUnsafe('UPDATE "User" SET "verified" = \'verified\' WHERE "username" = \'noteblock\' AND "verified" IS NULL');
+      await prisma.$executeRawUnsafe('INSERT INTO "AppState" ("key", "value") VALUES (\'verifiedSeed\', \'1\')');
+      console.log("verified seed applied: @noteblock");
+    }
+  } catch (e) { console.error("verified seed failed:", e.message); }
 }
 
 ensureColumns().finally(() => {
