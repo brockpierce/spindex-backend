@@ -133,6 +133,9 @@ async function rebuildFts() {
 }
 
 async function englishNames(flags) {
+  // Share the database politely with the running server: wait up to 15s for a
+  // lock instead of failing, and use WAL like the server does.
+  await prisma.$queryRawUnsafe("PRAGMA busy_timeout=15000;");
   console.log(`[${new Date().toISOString()}] Loading non-Latin artists with covers...`);
   const rows = await prisma.album.findMany({
     where: { coverArtUrl: { startsWith: "http" } },
