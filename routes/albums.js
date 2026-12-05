@@ -6,6 +6,7 @@ const { getCoverArtUrl } = require("../lib/coverart");
 const { enrichInBackground } = require("../lib/discogs");
 const { makeCoverHandler, withCachedCover } = require("../lib/covercache");
 const { maybeFetch } = require("../lib/mbsearch");
+const { englishNameFor } = require("../lib/artistNames");
 
 // Rewrite an album's coverArtUrl to point at our disk-cache route (absolute URL)
 // when the album has a musicbrainzId. Leaves manual covers / "none" / null alone.
@@ -79,13 +80,28 @@ router.get("/by-artist/:artistName", async (req, res, next) => {
   try {
     // Express has already decoded the param; decoding again threw URIError on
     // names containing "%" (e.g. "100% Pure").
-    const artistName = req.params.artistName;
+    let artistName = req.params.artistName;
 
     // Find albums matching this exact artistName (case-sensitive on SQLite)
-    const albums = await prisma.album.findMany({
+    let albums = await prisma.album.findMany({
       where: { artistName },
       orderBy: [{ releaseYear: "asc" }, { title: "asc" }],
     });
+    // Opened by the English display name ("Kahimi Karie") — the albums are
+    // stored under the MusicBrainz name ("カヒミ・カリィ"). Resolve via the alias.
+    if (!albums.length) {
+      const hit = await prisma.artistAlias.findFirst({
+        where: { alias: artistName, isPrimary: true },
+        select: { artistName: true },
+      });
+      if (hit && hit.artistName !== artistName) {
+        artistName = hit.artistName;
+        albums = await prisma.album.findMany({
+          where: { artistName },
+          orderBy: [{ releaseYear: "asc" }, { title: "asc" }],
+        });
+      }
+    }
 
     // Also fetch English aliases for this artist
     const aliases = await prisma.artistAlias.findMany({
@@ -95,7 +111,7 @@ router.get("/by-artist/:artistName", async (req, res, next) => {
       take: 5,
     });
 
-    res.json({ albums, artistName, aliases: aliases.map((a) => a.alias) });
+    res.json({ albums, artistName, artistNameEn: englishNameFor(artistName), aliases: aliases.map((a) => a.alias) });
   } catch (e) { next(e); }
 });
 
@@ -272,7 +288,10 @@ router.get("/", async (req, res) => {
     });
 
   scored.sort((a, b) => b._score - a._score);
-  const sliced = scored.slice(0, limit).map(({ _score, _aliases, ...rest }) => rest);
+  // Raw-SQL rows skip the Prisma extension that adds artistNameEn, so add it here.
+  const sliced = scored.slice(0, limit).map(({ _score, _aliases, ...rest }) => ({
+    ...rest, artistNameEn: rest.artistNameEn !== undefined ? rest.artistNameEn : englishNameFor(rest.artistName),
+  }));
 
   // Append manual albums that matched but weren't in FTS results
   const manualMatches = (raw._manualMatches || []);

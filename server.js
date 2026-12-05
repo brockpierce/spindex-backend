@@ -181,6 +181,7 @@ async function ensureColumns() {
     // Small key/value store for server bookkeeping (e.g. the last day the QOTD push went out).
     'CREATE TABLE IF NOT EXISTS "AppState" ("key" TEXT NOT NULL PRIMARY KEY, "value" TEXT NOT NULL)',
     'ALTER TABLE "User" ADD COLUMN "verified" TEXT',
+    'ALTER TABLE "ArtistAlias" ADD COLUMN "isPrimary" BOOLEAN NOT NULL DEFAULT 0',
   ];
   for (const sql of adds) {
     try { await prisma.$executeRawUnsafe(sql); console.log("schema guard applied:", sql); }
@@ -199,6 +200,8 @@ async function ensureColumns() {
 }
 
 ensureColumns().finally(() => {
+  // After the schema guard, so the isPrimary column exists when the map loads.
+  require("./lib/artistNames").init(prisma);
   app.listen(PORT, () => console.log(`Server running at http://localhost:${PORT}`));
   require("./lib/qotdPush").startQotdPush();
 });

@@ -27,20 +27,32 @@
  * FLAGS
  *   --limit=N          only process the first N unmatched artists
  *   --skip-fts-rebuild don't rebuild album_fts at the end (do it manually later)
+ *   --english-names    ONLY artists whose name is in a non-Latin script (Japanese,
+ *                      Korean, Cyrillic…): fetch their aliases and mark the one
+ *                      MusicBrainz flags as the official English name (isPrimary),
+ *                      which the app shows instead of the native name. Updates
+ *                      album_fts per artist — no full rebuild, search stays up.
+ *                      Resumable: artists that already have an English name are
+ *                      skipped. The running server picks results up within 30 min
+ *                      (or on restart).
+ *
+ *   DATABASE_URL="file:/var/data/dev.db" nohup node scripts/import-aliases.js --english-names > english.log 2>&1 &
  */
 
 const { PrismaClient } = require("@prisma/client");
 const prisma = new PrismaClient();
+const { isNonLatin, saveAliases, pickEnglish } = require("../lib/artistNames");
 
 const MB_BASE = "https://musicbrainz.org/ws/2";
 const USER_AGENT = "Spindex/1.0 ( https://spindex-frontend.vercel.app )";
 const DELAY_MS = 1100; // MB asks for ~1 req/sec
 
 function parseArgs(argv) {
-  const flags = { limit: Infinity, skipFts: false };
+  const flags = { limit: Infinity, skipFts: false, english: false };
   for (const arg of argv.slice(2)) {
     if (arg.startsWith("--limit=")) flags.limit = parseInt(arg.split("=")[1], 10);
     if (arg === "--skip-fts-rebuild") flags.skipFts = true;
+    if (arg === "--english-names") flags.english = true;
   }
   return flags;
 }
@@ -120,8 +132,54 @@ async function rebuildFts() {
   console.log(`FTS rebuild done in ${elapsed}s.`);
 }
 
+async function englishNames(flags) {
+  console.log(`[${new Date().toISOString()}] Loading non-Latin artists with covers...`);
+  const rows = await prisma.album.findMany({
+    where: { coverArtUrl: { startsWith: "http" } },
+    select: { artistName: true },
+    distinct: ["artistName"],
+  });
+  const names = rows.map((r) => r.artistName).filter(isNonLatin);
+  const have = await prisma.artistAlias.findMany({
+    where: { isPrimary: true, locale: "en" },
+    select: { artistName: true },
+    distinct: ["artistName"],
+  });
+  const done = new Set(have.map((h) => h.artistName));
+  const todo = names.filter((n) => !done.has(n)).slice(0, flags.limit);
+  console.log(`${names.length} non-Latin artists; ${done.size} already have an English name; processing ${todo.length}.`);
+
+  let named = 0, noEnglish = 0, noMbid = 0, errored = 0;
+  const startedAt = Date.now();
+  for (let i = 0; i < todo.length; i++) {
+    const artistName = todo[i];
+    try {
+      // Reuse the MBID from an earlier alias import when there is one (saves a call).
+      const prior = await prisma.artistAlias.findFirst({ where: { artistName }, select: { musicbrainzArtistId: true } });
+      let mbid = prior && prior.musicbrainzArtistId;
+      if (!mbid) { mbid = await findArtistMbid(artistName); await sleep(DELAY_MS); }
+      if (!mbid) { noMbid++; }
+      else {
+        const aliases = await fetchArtistAliases(mbid);
+        await sleep(DELAY_MS);
+        if (aliases && aliases.length) await saveAliases(prisma, artistName, mbid, aliases);
+        if (aliases && pickEnglish(aliases)) named++; else noEnglish++;
+      }
+    } catch (err) {
+      console.error(`  errored on ${artistName}:`, err.message);
+      errored++;
+    }
+    if ((i + 1) % 25 === 0 || i === todo.length - 1) {
+      const elapsed = ((Date.now() - startedAt) / 1000).toFixed(0);
+      console.log(`  ${i + 1}/${todo.length}  english=${named}  noEnglish=${noEnglish}  noMbid=${noMbid}  errored=${errored}  (elapsed ${elapsed}s)`);
+    }
+  }
+  console.log(`\n[${new Date().toISOString()}] Done. ${named} artists now have an English display name.`);
+}
+
 async function main() {
   const flags = parseArgs(process.argv);
+  if (flags.english) return englishNames(flags);
 
   console.log(`[${new Date().toISOString()}] Loading unique artists with covers...`);
   const rows = await prisma.album.findMany({

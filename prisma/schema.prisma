@@ -138,6 +138,8 @@ model ArtistAlias {
   alias                String
   locale               String?
   musicbrainzArtistId  String
+  // MusicBrainz's primary alias for locale "en" — the artist's official English name.
+  isPrimary            Boolean  @default(false)
   createdAt            DateTime @default(now())
 
   @@unique([musicbrainzArtistId, alias])
