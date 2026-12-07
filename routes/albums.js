@@ -4,7 +4,7 @@ const { requireAuth, optionalAuth } = require("../middleware/auth");
 const { getBlockedIds } = require("../lib/blocks");
 const { getCoverArtUrl } = require("../lib/coverart");
 const { enrichInBackground } = require("../lib/discogs");
-const { makeCoverHandler, withCachedCover } = require("../lib/covercache");
+const { makeCoverHandler, withCachedCover, isCachedAsync } = require("../lib/covercache");
 const { maybeFetch } = require("../lib/mbsearch");
 const { englishNameFor } = require("../lib/artistNames");
 
@@ -453,6 +453,16 @@ router.get("/batch", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+const noneRechecked = new Map(); // albumId -> last recheck time
+const NONE_RECHECK_MS = 7 * 24 * 3600 * 1000;
+function shouldRecheckNone(id) {
+  const last = noneRechecked.get(id);
+  if (last && Date.now() - last < NONE_RECHECK_MS) return false;
+  if (noneRechecked.size > 20000) noneRechecked.clear();
+  noneRechecked.set(id, Date.now());
+  return true;
+}
+
 router.get("/:id", async (req, res) => {
   const album = await prisma.album.findUnique({ where: { id: req.params.id } });
   if (!album) return res.status(404).json({ error: "Album not found." });
@@ -461,6 +471,22 @@ router.get("/:id", async (req, res) => {
   // once-per-album, one at a time server-wide — never blocks the response or
   // storms outbound requests. No-op unless DISCOGS_TOKEN is set.
   enrichInBackground(album.id);
+
+  // Self-heal albums wrongly stored as "none": recheck in the background, at
+  // most once a week per album per server, and store the cover if found.
+  if (album.coverArtUrl === "none" && album.musicbrainzId && shouldRecheckNone(album.id)) {
+    getCoverArtUrl(album.musicbrainzId).then(async (r) => {
+      if (r && r.confirmed && r.url) {
+        await prisma.album.update({ where: { id: album.id }, data: { coverArtUrl: r.url } }).catch(() => {});
+      }
+    }).catch(() => {});
+  }
+
+  // Already on our disk: serve that, don't ask the archive (whose "no cover"
+  // answer would hide a cover that's right here).
+  if (!album.coverArtUrl && album.musicbrainzId && (await isCachedAsync(album.musicbrainzId))) {
+    return res.json({ album: withCachedCover(album) });
+  }
 
   if (!album.coverArtUrl && album.musicbrainzId) {
     // Give the archive a short window to answer. If it does, the viewer gets

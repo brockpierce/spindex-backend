@@ -34,7 +34,8 @@ router.delete("/:albumId", requireAuth, async (req, res, next) => {
 
 router.get("/me", requireAuth, async (req, res, next) => {
   try {
-    const rows = await prisma.listenStatus.findMany({ where: { userId: req.userId } });
+    // Newest first: the app lists them in this order ("all" = date added).
+    const rows = await prisma.listenStatus.findMany({ where: { userId: req.userId }, orderBy: { createdAt: "desc" } });
     const listenStatus = {};
     rows.forEach((r) => { listenStatus[r.albumId] = r.status; });
     res.json({ listenStatus });
@@ -49,6 +50,7 @@ router.get("/user/:userId", async (req, res, next) => {
     const rows = await prisma.listenStatus.findMany({
       where: { userId: req.params.userId },
       select: { albumId: true, status: true },
+      orderBy: { createdAt: "desc" },
     });
     const listened = rows.filter((r) => r.status === "listened").map((r) => r.albumId);
     const queue = rows.filter((r) => r.status === "want_to_listen").map((r) => r.albumId);
